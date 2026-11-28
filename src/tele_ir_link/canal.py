@@ -22,7 +22,7 @@ class Canal(ABC):
 
 @dataclass
 class ConfigRuido:
-    """Perturbaciones extra, ademas de las que ya trea el medio"""
+    """Perturbaciones extra, ademas de las que ya trae el medio"""
 
     # Ruido aleatorio (blanco): probabilidad de que cada bit se voltee
     prob_bit: float = 0.0
@@ -68,43 +68,76 @@ class Medio:
 
 MEDIOS: dict[str, Medio] = {
     "par_trenzado_utp": Medio(
-        "Par trenzado UTP", guiado=True, snr_ref_db=30, distancia_ref_m=0,
-        atenuacion_db_por_m=0.2, velocidad_bps=100e6, factor_velocidad=0.65,
-        prob_rafaga=0.02, distancia_tipica_m=100,
+        "Par trenzado UTP", guiado=True,
+        snr_ref_db=32,               # [modelo] a 100 m deja S/N = 10 dB
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.22,    # [TIA-568] Cat 5e: 22.0 dB/100 m a 100 MHz
+        velocidad_bps=100e6,         # [802.3] 100BASE-TX
+        factor_velocidad=0.65,       # [TIA-568] 538 ns/100 m máx. -> mínimo 0.62
+        prob_rafaga=0.02,            # [modelo] sin blindaje: el más expuesto
+        distancia_tipica_m=100,      # [TIA-568] canal horizontal máximo
     ),
     "par_trenzado_stp": Medio(
-        "Par trenzado STP", guiado=True, snr_ref_db=33, distancia_ref_m=0,
-        atenuacion_db_por_m=0.2, velocidad_bps=100e6, factor_velocidad=0.65,
-        prob_rafaga=0.005, distancia_tipica_m=100,
+        "Par trenzado STP", guiado=True,
+        snr_ref_db=35,               # [modelo] +3 dB por el blindaje
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.22,    # [TIA-568] misma pérdida que la Cat 5e
+        velocidad_bps=100e6,         # [802.3] 100BASE-TX
+        factor_velocidad=0.65,       # [TIA-568] igual que UTP
+        prob_rafaga=0.005,           # [modelo] el blindaje reduce los impulsos
+        distancia_tipica_m=100,      # [TIA-568]
     ),
     "coaxial": Medio(
-        "Coaxial (banda base, 50 Ω)", guiado=True, snr_ref_db=20, distancia_ref_m=0,
-        atenuacion_db_por_m=0.05, velocidad_bps=10e6, factor_velocidad=0.66,
-        prob_rafaga=0.002, distancia_tipica_m=185,
+        "Coaxial (banda base, 50 Ω)", guiado=True,
+        snr_ref_db=20,               # [modelo]
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.047,   # [Belden] RG-58: 4.7 dB/100 m a 10 MHz
+        velocidad_bps=10e6,          # [802.3] 10BASE2
+        factor_velocidad=0.66,       # [Belden] 66 %
+        prob_rafaga=0.002,           # [modelo]
+        distancia_tipica_m=185,      # [802.3] segmento máximo de 10BASE2
     ),
     "fibra_multimodo": Medio(
-        "Fibra óptica multimodo", guiado=True, snr_ref_db=25, distancia_ref_m=0,
-        atenuacion_db_por_m=0.003, velocidad_bps=1e9, factor_velocidad=0.68,
-        prob_rafaga=0.0, distancia_tipica_m=2_000,
+        "Fibra óptica multimodo", guiado=True,
+        snr_ref_db=25,               # [modelo]
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.003,   # [TIA-568] OM3/OM4: 3.0 dB/km a 850 nm
+        velocidad_bps=1e9,           # [802.3] 1000BASE-SX
+        factor_velocidad=0.68,       # vidrio de sílice, índice ~1.47 (1/1.47)
+        prob_rafaga=0.0,             # [modelo] la luz no capta ruido eléctrico
+        distancia_tipica_m=550,      # [802.3] 1000BASE-SX en 50 µm OM2
     ),
     "fibra_monomodo": Medio(
-        "Fibra óptica monomodo", guiado=True, snr_ref_db=25, distancia_ref_m=0,
-        atenuacion_db_por_m=0.00035, velocidad_bps=10e9, factor_velocidad=0.68,
-        prob_rafaga=0.0, distancia_tipica_m=40_000,
+        "Fibra óptica monomodo", guiado=True,
+        snr_ref_db=25,               # [modelo]
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.00025, # [FOA] 0.25 dB/km a 1550 nm
+        velocidad_bps=10e9,          # [802.3] 10GBASE-ER
+        factor_velocidad=0.68,       # igual que la multimodo
+        prob_rafaga=0.0,             # [modelo]
+        distancia_tipica_m=40_000,   # [802.3] 10GBASE-ER
     ),
     "infrarrojo": Medio(
-        "Infrarrojo (punto a punto)", guiado=False, snr_ref_db=30, distancia_ref_m=0.1,
-        atenuacion_db_por_m=0.0, velocidad_bps=115_200, factor_velocidad=1.0,
-        prob_rafaga=0.01, distancia_tipica_m=1,
+        "Infrarrojo (punto a punto)", guiado=False,
+        snr_ref_db=30,               # [modelo] S/N a 10 cm
+        distancia_ref_m=0.1,         # [modelo]
+        atenuacion_db_por_m=0.0,     # no guiado: usa la pérdida en espacio libre
+        velocidad_bps=115_200,       # [IrDA] SIR, el máximo de un UART estándar
+        factor_velocidad=1.0,        # en el aire, prácticamente la de la luz
+        prob_rafaga=0.01,            # [modelo] luz ambiental, obstáculos
+        distancia_tipica_m=1,        # [IrDA] alcance mínimo de la norma
     ),
     "satelite_geo": Medio(
-        "Satélite geoestacionario", guiado=False, snr_ref_db=12,
-        distancia_ref_m=2 * 35_786_000, atenuacion_db_por_m=0.0,
-        velocidad_bps=10e6, factor_velocidad=1.0, prob_rafaga=0.005,
-        distancia_tipica_m=2 * 35_786_000,  # subida + bajada
+        "Satélite geoestacionario", guiado=False,
+        snr_ref_db=12,               # [modelo] valor de ejemplo
+        distancia_ref_m=2 * 35_786_000,  # [GEO] subida + bajada
+        atenuacion_db_por_m=0.0,     # no guiado
+        velocidad_bps=10e6,          # [modelo] valor de ejemplo
+        factor_velocidad=1.0,        # en el vacío, la de la luz
+        prob_rafaga=0.005,           # [modelo] lluvia, interferencia
+        distancia_tipica_m=2 * 35_786_000,  # [GEO] ~0.239 s de ida
     ),
 }
-
 
 class Sentido(Enum):
     SIMPLEX = "simplex"        # solo A -> B
@@ -113,7 +146,7 @@ class Sentido(Enum):
 
 class _Enlace:
     def __init__(self, config: ConfigRuido, rng: random.Random, medio: Medio | None,
-                 distancia_m: float, sentido: Sentido, escala_tiempo: float) -> None:
+                distancia_m: float, sentido: Sentido, escala_tiempo: float) -> None:
         self.config = config
         self.rng = rng
         self.medio = medio
@@ -161,7 +194,7 @@ class CanalSimulado(Canal):
         if distancia_m is None:
             distancia_m = medio.distancia_tipica_m if medio else 0.0
         enlace = _Enlace(config or ConfigRuido(), random.Random(semilla), medio, distancia_m, sentido,
-                         escala_tiempo)
+                        escala_tiempo)
         a = cls(enlace, "a")
         b = cls(enlace, "b")
         a._otro = b
