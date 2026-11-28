@@ -1,5 +1,6 @@
 """Pruebas del canal simulado (canal.py)."""
 
+import dataclasses
 import time
 
 import pytest
@@ -141,8 +142,15 @@ def test_retardo_satelite_geo():
     assert a.retardo_propagacion_s == pytest.approx(0.239, abs=0.001)
 
 
+# Satélite con el retardo y la velocidad reales pero sin ruido propio: estos tests miden
+# tiempo, no ruido, y así no dependen del generador aleatorio. ConfigRuido() solo quita el
+# ruido extra; el del medio (BER y ráfagas) hay que quitarlo en el propio Medio.
+SATELITE_SIN_RUIDO = dataclasses.replace(MEDIOS["satelite_geo"], snr_ref_db=200.0,
+                                         prob_rafaga=0.0)
+
+
 def test_la_trama_llega_hasta_que_pasa_el_retardo():
-    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0.5)
+    a, b = CanalSimulado.crear_enlace(medio=SATELITE_SIN_RUIDO, escala_tiempo=0.5)
     a.enviar(MENSAJE)
     assert b.recibir(timeout=0.01) is None   # todavía viaja (~0.12 s)
     inicio = time.monotonic()
@@ -151,7 +159,7 @@ def test_la_trama_llega_hasta_que_pasa_el_retardo():
 
 
 def test_escala_cero_es_instantaneo():
-    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0)
+    a, b = CanalSimulado.crear_enlace(medio=SATELITE_SIN_RUIDO, escala_tiempo=0)
     a.enviar(MENSAJE)
     assert b.recibir(timeout=0) == MENSAJE
 
