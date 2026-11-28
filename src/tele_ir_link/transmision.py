@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO 
+from tele_ir_link.tramas import TipoTrama, armar_trama
 
 BANDERA = 0x7E
 ESCAPE = 0x7D
 MASCARA_ESCAPE = 0x20
 
-BYTES_CONTROL_TRAMA = TAM_ENCABEZADO + METODOS["crc"].tamano
+def bytes_control(metodo: str = "crc", n_datos: int = 0) -> int:
+    """Bytes de la trama que no son datos: bandera, cabecera y CHECK.
+
+    Se mide con armar_trama, así que siempre coincide con la trama real.
+    n_datos importa para los métodos cuyo CHECK crece con los datos.
+    """
+    return len(armar_trama(0, TipoTrama.DATOS, bytes(n_datos), metodo)) - n_datos
+
+BYTES_CONTROL_TRAMA = bytes_control("crc")
 
 @dataclass(frozen=True)
 class ConfigAsincrona:
@@ -143,7 +151,7 @@ def comparar(tamanos: list[int], bytes_control: int = BYTES_CONTROL_TRAMA,config
 ) -> list[tuple[int, float, float]]:
     """(tamaño de bloque, rendimiento asíncrono, rendimiento síncrono).
 
-    Por defecto usa el control real de nuestras tramas con CRC (6 bytes).
+    Por defecto usa el control real de nuestras tramas con CRC (bytes_control()).
     Para reproducir el ejemplo de la lámina 7, pasa bytes_control=10.
     """
     return [(n, config.rendimiento, rendimiento_sincrono(n, bytes_control))
