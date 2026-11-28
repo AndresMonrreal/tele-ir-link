@@ -382,17 +382,19 @@ class PestanaAsincrona(PaginaDesplazable):
         if not self.mensaje:
             return
         p, c = self.p, self._config()
-        ctrl_total, cab, chk, banderas = cmp.bytes_control(p.deteccion)
         n = len(self.mensaje)
         tam = max(1, min(p.fragmento, 255))
+        control = cmp.bytes_control(p.deteccion, tam)       # por bloque, según "Detección"
+        ctrl_total = control.total
         asi = cmp.barras_asincrona(self.mensaje, c)
         sin = cmp.barras_sincrona(self.mensaje, tam, ctrl_total)
-        rend = cmp.rendimientos(self.mensaje, c, tam, ctrl_total)
+        rend = cmp.rendimientos(self.mensaje, c, tam, ctrl_total,
+                                cmp.bytes_control(p.deteccion, n).total)
         k = len(cmp.bloques(self.mensaje, tam))
 
         cv.create_text(0, 48, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
-                       text=(f"Mensaje de {n} bytes · control por bloque: {ctrl_total} bytes "
-                             f"= cabecera {cab} + CHECK {chk} + banderas {banderas}"))
+                       text=(f"Mensaje de {n} bytes · control por bloque: "
+                             f"{control.texto}"))
         escala = 520 / max(asi.total, sin.total, 1)
 
         def barra(y: int, b: cmp.Barras) -> None:

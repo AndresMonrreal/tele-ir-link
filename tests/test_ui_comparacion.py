@@ -1,7 +1,8 @@
 import pytest
 
 from tele_ir_link import transmision as tx
-from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
+from tele_ir_link import tramas
+from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
 from tele_ir_link.ui import comparacion as cmp
 
 MENSAJE = (b"Hola desde el simulador de enlace de datos de TELE U2, "
@@ -78,39 +79,67 @@ def test_bloque_sincrono_sin_relleno():
     assert b.relleno == 0 and b.pares == [] and b.recuperado == b"abc"
 
 
-def test_bytes_control_cambia_con_la_deteccion():
-    assert cmp.bytes_control("crc") == (7, 3, 2, 2)
-    assert cmp.bytes_control("ninguno")[0] == 5
-    for metodo in METODOS:
-        total, cab, chk, banderas = cmp.bytes_control(metodo)
-        assert cab == TAM_ENCABEZADO - 1 and chk == METODOS[metodo].tamano
-        assert total == cab + chk + banderas
+@pytest.mark.parametrize("metodo", list(METODOS))
+@pytest.mark.parametrize("n_datos", [0, 1, 12, 90])
+def test_bytes_control_sale_de_transmision(metodo, n_datos):
+    c = cmp.bytes_control(metodo, n_datos)
+    assert c.total == tx.bytes_control(metodo, n_datos)
+    assert c.total == c.bandera + c.cabecera + c.check          # el desglose suma el total
+    assert c.check == METODOS[metodo].tamano
+    assert c.bandera == len(bytes([tramas.INICIO]))
+    trama = armar_trama(0, TipoTrama.DATOS, bytes(n_datos), metodo)
+    assert len(trama) - n_datos == c.total                      # coincide con la trama real
+
+
+def test_bytes_control_cambia_con_la_deteccion_y_se_muestra_desglosado():
+    totales = {m: cmp.bytes_control(m).total for m in METODOS}
+    assert totales["crc"] == tx.bytes_control("crc") == tx.BYTES_CONTROL_TRAMA
+    assert totales["ninguno"] == min(totales.values()) < totales["crc"]
+    c = cmp.bytes_control("crc", 12)
+    assert c.texto == (f"{tx.bytes_control('crc', 12)} = bandera {c.bandera} + "
+                       f"cabecera {c.cabecera} + CHECK {c.check}")
 
 
 def test_barras_y_rendimientos_salen_del_repo():
     config = tx.ConfigAsincrona()
+    ctrl = tx.bytes_control("crc", 12)
     a = cmp.barras_asincrona(MENSAJE, config)
-    assert (a.util, a.extra, a.total) == (720, 180, 900)
-    s = cmp.barras_sincrona(MENSAJE, 12, 7)
-    assert s.util == 720 and s.control == 8 * 7 * 8 and s.relleno == 0
-    r = cmp.rendimientos(MENSAJE, config, 12, 7)
-    assert r.asincrona == config.rendimiento == 0.8
-    assert r.sincrona_bloque == tx.rendimiento_sincrono(12, 7)
-    assert r.sincrona_unico == tx.rendimiento_sincrono(90, 7)
+    assert a.util == len(MENSAJE) * config.bits_datos
+    assert a.total == len(tx.entramar_asincrono(MENSAJE, config))
+    s = cmp.barras_sincrona(MENSAJE, 12, ctrl)
+    n_bloques = len(cmp.bloques(MENSAJE, 12))
+    assert s.util == 8 * len(MENSAJE) and s.control == 8 * ctrl * n_bloques and s.relleno == 0
+    r = cmp.rendimientos(MENSAJE, config, 12, ctrl, tx.bytes_control("crc", len(MENSAJE)))
+    assert r.asincrona == config.rendimiento
+    assert r.sincrona_bloque == tx.rendimiento_sincrono(12, ctrl)
+    assert r.sincrona_unico == tx.rendimiento_sincrono(len(MENSAJE),
+                                                       tx.bytes_control("crc", len(MENSAJE)))
     assert a.util / a.total == pytest.approx(r.asincrona)
 
 
 def test_barras_cuentan_el_relleno_aparte():
-    s = cmp.barras_sincrona(cmp.MENSAJE_EJEMPLO, 12, 7)
+    s = cmp.barras_sincrona(cmp.MENSAJE_EJEMPLO, 12, tx.bytes_control("crc", 12))
     assert s.relleno == 8 * 2 and s.util == 8 * len(cmp.MENSAJE_EJEMPLO)
+
+
+def _primer_cruce(control, config, maximo=1000):
+    """Búsqueda independiente: primer tamaño en que la síncrona alcanza a la asíncrona."""
+    for n in range(1, maximo + 1):
+        if tx.rendimiento_sincrono(n, control) >= config.rendimiento:
+            return n
+    return None
 
 
 def test_curva_y_cruce():
     config = tx.ConfigAsincrona()
-    datos = cmp.curva(7, config)
-    assert datos == tx.comparar([n for n, _, _ in datos], 7, config)
+    ctrl = tx.bytes_control("crc", 12)
+    datos = cmp.curva(ctrl, config)
+    assert datos == tx.comparar([n for n, _, _ in datos], ctrl, config)
     assert datos[0][0] == 1 and datos[-1][0] == 1000
     assert all(a == config.rendimiento for _, a, _ in datos)
     assert all(x[2] <= y[2] for x, y in zip(datos, datos[1:]))     # la síncrona crece
-    assert cmp.cruce(7, config) == 28 and cmp.cruce(10, config) == 40
-    assert cmp.cruce(7, tx.ConfigAsincrona(8, "par", 2)) < 28
+    assert cmp.cruce(ctrl, config) == _primer_cruce(ctrl, config)
+    sin_check = tx.bytes_control("ninguno", 12)
+    assert cmp.cruce(sin_check, config) < cmp.cruce(ctrl, config)  # menos control, cruza antes
+    pesada = tx.ConfigAsincrona(8, "par", 2)
+    assert cmp.cruce(ctrl, pesada) == _primer_cruce(ctrl, pesada) < cmp.cruce(ctrl, config)

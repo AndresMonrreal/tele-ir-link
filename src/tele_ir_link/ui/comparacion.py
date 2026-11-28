@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 
 from tele_ir_link import transmision as tx
-from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
+from tele_ir_link import tramas
 
 MENSAJE_EJEMPLO = b"Hola~mundo}fin"   # contiene 0x7E y 0x7D: necesita relleno
 
@@ -135,16 +135,32 @@ def bloque_sincrono(datos: bytes) -> BloqueSincrono:
 
 # --------------------------------------------------------------------------- rendimiento
 
-def bytes_control(metodo: str) -> tuple[int, int, int, int]:
-    """(total, cabecera, check, banderas) por bloque, derivado del protocolo actual.
+@dataclass(frozen=True)
+class Control:
+    """Bytes de control de una trama, con su desglose."""
 
-    cabecera = SEQ, TIPO y LEN de tramas.py (TAM_ENCABEZADO incluye la bandera 7E);
-    check = tamaño del método de detección; banderas = las que agrega entramar_sincrono.
+    total: int
+    bandera: int
+    cabecera: int
+    check: int
+
+    @property
+    def texto(self) -> str:
+        return (f"{self.total} = bandera {self.bandera} + cabecera {self.cabecera} "
+                f"+ CHECK {self.check}")
+
+
+def bytes_control(metodo: str, n_datos: int = 0) -> Control:
+    """Bytes de control por bloque según el método de "Detección".
+
+    El total sale de ``transmision.bytes_control`` (medido con armar_trama). El desglose se
+    obtiene con la misma función: el CHECK es lo que agrega el método frente a "ninguno", la
+    bandera es el byte de inicio de tramas.py y la cabecera es el resto (SEQ, TIPO y LEN).
     """
-    cabecera = TAM_ENCABEZADO - 1
-    check = METODOS[metodo].tamano
-    banderas = len(tx.entramar_sincrono(b""))
-    return cabecera + check + banderas, cabecera, check, banderas
+    total = tx.bytes_control(metodo, n_datos)
+    sin_check = tx.bytes_control("ninguno", n_datos)
+    bandera = len(bytes([tramas.INICIO]))
+    return Control(total, bandera, sin_check - bandera, total - sin_check)
 
 
 @dataclass
@@ -180,11 +196,14 @@ class Rendimientos:
 
 
 def rendimientos(mensaje: bytes, config: tx.ConfigAsincrona, tam_bloque: int,
-                 control: int) -> Rendimientos:
+                 control: int, control_unico: int | None = None) -> Rendimientos:
+    """``control`` son los bytes de control de un bloque de ``tam_bloque``; ``control_unico``
+    los del mensaje completo como un solo bloque (por defecto, los mismos)."""
     n = max(len(mensaje), 1)
     return Rendimientos(config.rendimiento,
                         tx.rendimiento_sincrono(min(tam_bloque, n), control),
-                        tx.rendimiento_sincrono(n, control))
+                        tx.rendimiento_sincrono(n, control if control_unico is None
+                                                else control_unico))
 
 
 def tamanos_curva(maximo: int = 1000, puntos: int = 60) -> list[int]:

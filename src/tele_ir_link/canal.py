@@ -56,6 +56,7 @@ class Medio:
         return self.snr_ref_db - self.perdida_db(distancia_m)
 
     def prob_error_bit(self, distancia_m: float) -> float:
+        # [modelo] BER de BPSK, tomando Eb/N0 ≈ S/N
         snr_linea = 10 ** (self.snr_db(distancia_m) / 10)
         return 0.5 * math.erfc(math.sqrt(snr_linea))
 
@@ -73,7 +74,7 @@ MEDIOS: dict[str, Medio] = {
         distancia_ref_m=0,
         atenuacion_db_por_m=0.22,    # [TIA-568] Cat 5e: 22.0 dB/100 m a 100 MHz
         velocidad_bps=100e6,         # [802.3] 100BASE-TX
-        factor_velocidad=0.65,       # [TIA-568] 538 ns/100 m máx. -> mínimo 0.62
+        factor_velocidad=0.65,       # [TIA-568] típico 0.65; la norma pide mínimo 0.62 (538 ns/100 m)
         prob_rafaga=0.02,            # [modelo] sin blindaje: el más expuesto
         distancia_tipica_m=100,      # [TIA-568] canal horizontal máximo
     ),
@@ -101,11 +102,11 @@ MEDIOS: dict[str, Medio] = {
         "Fibra óptica multimodo", guiado=True,
         snr_ref_db=25,               # [modelo]
         distancia_ref_m=0,
-        atenuacion_db_por_m=0.003,   # [TIA-568] OM3/OM4: 3.0 dB/km a 850 nm
+        atenuacion_db_por_m=0.003,   # [fuente] multimodo 50 µm: 3.0 dB/km a 850 nm
         velocidad_bps=1e9,           # [802.3] 1000BASE-SX
-        factor_velocidad=0.68,       # vidrio de sílice, índice ~1.47 (1/1.47)
+        factor_velocidad=0.68,       # vidrio de sílice, índice ~1.47 (1/1.47 = 0.68)
         prob_rafaga=0.0,             # [modelo] la luz no capta ruido eléctrico
-        distancia_tipica_m=550,      # [802.3] 1000BASE-SX en 50 µm OM2
+        distancia_tipica_m=550,      # [802.3] 1000BASE-SX en multimodo 50 µm (OM2)
     ),
     "fibra_monomodo": Medio(
         "Fibra óptica monomodo", guiado=True,
