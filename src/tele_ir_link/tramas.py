@@ -34,6 +34,8 @@ def _paridad_bloque(contenido: bytes) -> int:
 
 METODOS: dict[str,Metodo] = {
     "ninguno": Metodo(0, lambda contenido: 0),
+    # TODO: hoy "vrc" es paridad de bloque (1 solo bit para todo el contenido); cambiar a
+    # paridad por byte (deteccion.vrc de cada byte) cuando feat/arq llegue a main, en un PR aparte.
     "vrc": Metodo(1, _paridad_bloque),
     "lrc": Metodo(1, lambda contenido: deteccion.lrc(contenido)),
     "checksum": Metodo(1, lambda contenido: deteccion.checksum(contenido)),
