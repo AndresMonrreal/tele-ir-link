@@ -8,8 +8,14 @@ la fuente: ``demo.escenario_demo()`` se reemplaza por lo que devuelva el ARQ.
 Convención de tiempos (segundos):
 - ``t_salida``: cuando el emisor de ese paquete empieza a transmitirlo.
 - ``t``: cuando el evento queda registrado: la llegada al destino (también para las tramas
-  perdidas, que habrían llegado en ese instante), el descarte o el vencimiento del
-  temporizador. La lista va ordenada por ``t``.
+  perdidas, que habrían llegado en ese instante) o el instante en que vence un temporizador.
+  La lista va ordenada por ``t``.
+
+Un temporizador que vence es un evento propio (``TipoEvento.TEMPORIZADOR``): ``seq`` es la
+trama cuyo temporizador venció, ``direccion`` es A_B, ``t == t_salida`` (el instante en que
+vence), no lleva bytes y su ``estado`` es OK porque no describe el destino de una trama.
+El reenvío que provoca es un evento de DATOS aparte, con ``t_salida`` >= ``t`` del
+temporizador. En Retroceda N basta un temporizador, el de la trama base.
 """
 
 from __future__ import annotations
@@ -27,19 +33,22 @@ class TipoEvento(Enum):
     DATOS = "Datos"
     ACK = "ACK"
     NAK = "NAK"
+    TEMPORIZADOR = "Temporizador"
 
 
 class Estado(Enum):
+    """Destino de una trama (o de una respuesta). No hay un estado para el temporizador:
+    eso ya lo dice el tipo del evento."""
+
     OK = "ok"
     DANADA = "dañada"
     PERDIDA = "perdida"
     DESCARTADA = "descartada"
-    TEMPORIZADOR = "temporizador"
 
 
 @dataclass(frozen=True)
 class Evento:
-    t: float                    # s: llegada / descarte / vencimiento
+    t: float                    # s: llegada, o instante en que vence el temporizador
     t_salida: float             # s: cuando empezó a transmitirse
     direccion: Direccion
     tipo: TipoEvento
@@ -48,6 +57,17 @@ class Evento:
     descripcion: str            # frase corta para la bitácora
     enviada: bytes | None = None    # trama de DATOS tal como salió de A
     recibida: bytes | None = None   # trama de DATOS tal como llegó a B (None si se perdió)
+
+    def __post_init__(self) -> None:
+        if self.tipo is TipoEvento.TEMPORIZADOR:
+            if self.direccion is not Direccion.A_B:
+                raise ValueError("Un temporizador vence en A: direccion debe ser A_B")
+            if self.t != self.t_salida:
+                raise ValueError("Un temporizador tiene t == t_salida (el instante en que vence)")
+            if self.enviada is not None or self.recibida is not None:
+                raise ValueError("Un temporizador no lleva bytes")
+            if self.estado is not Estado.OK:
+                raise ValueError("Un temporizador usa Estado.OK: el estado no aplica")
 
 
 @dataclass
