@@ -112,3 +112,70 @@ def test_pestana_senal_pausar_congela_y_cubre_todos_los_medios():
             app.update()
     finally:
         app.destroy()
+
+
+def test_pestana_asincrona_flujo_completo():
+    import time
+    import tkinter
+
+    from tele_ir_link.ui import comparacion as cmp
+    from tele_ir_link.ui.app import App
+    try:
+        app = App()
+    except tkinter.TclError:
+        pytest.skip("sin pantalla")
+
+    def bombear(segundos):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < segundos:
+            app.update()
+
+    try:
+        app.seleccionar("Asíncrona vs síncrona")
+        app.update()
+        pg = app.asincrona
+        pg._aplicar()
+        pg.rep.duracion = 0.4
+        pg._reiniciar()
+        bombear(0.1)
+        pg._alternar()                                  # pausar congela
+        antes = pg.progreso
+        bombear(0.3)
+        assert not pg.reproduciendo and pg.progreso == antes < 1.0
+        pg._alternar()
+        bombear(0.8)
+        assert pg.progreso == 1.0
+        # inversión manual de un bit de parada -> error de trama del receptor
+        i = [k for k, (t, _) in enumerate(pg._win.campos) if t == cmp.PARADA][0]
+        x = pg.osc.x_bit(i + 0.5)
+        pg._clic(type("E", (), {"x": x, "y": 150})())
+        assert pg.flips == {i}
+        assert pg.progreso == 1.0                       # no repite la animación
+        # paridad: se invierte su bit y el receptor reporta error de paridad
+        pg.v_paridad.set("Par")
+        pg._cambio_config()
+        pg.rep.cancelar()
+        j = [k for k, (t, _) in enumerate(pg._win.campos) if t == cmp.PARIDAD][0]
+        pg._clic(type("E", (), {"x": pg.osc.x_bit(j + 0.5), "y": 150})())
+        assert pg.flips == {j}
+        # los bits de reposo no se invierten
+        pg._clic(type("E", (), {"x": pg.osc.x_bit(0.5), "y": 150})())
+        assert pg.flips == {j} and "ilustrativos" in pg._aviso
+        # mensaje de ejemplo con relleno, todos los medios, bloques y mensaje vacío
+        pg.v_ejemplo.set(True)
+        pg._cambio_config()
+        assert cmp.bloque_sincrono(pg.mensaje[:12]).relleno == 2
+        for clave in MEDIOS:
+            app.columna.v_medio.set(MEDIOS[clave].nombre)
+            app.columna._al_cambiar_medio()
+            pg._aplicar()
+            app.update()
+        pg._mover_bloque(1)
+        pg._mover(1)
+        pg.v_ejemplo.set(False)
+        app.columna.texto.delete("1.0", "end")
+        app.update()
+        pg._aplicar()
+        app.update()
+    finally:
+        app.destroy()

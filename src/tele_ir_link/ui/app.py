@@ -7,6 +7,7 @@ import tkinter as tk
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
+from tele_ir_link.ui.tabs.asincrona_sincrona import PestanaAsincrona
 from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
 from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
@@ -44,8 +45,11 @@ class App(tk.Tk):
             self.paginas[nombre] = PestanaPendiente(self.area, self.fuentes, nombre, frase)
         self.senal = PestanaSenal(self.area, self.fuentes)
         self.paginas["Señal y errores"] = self.senal
+        self.asincrona = PestanaAsincrona(self.area, self.fuentes)
+        self.paginas["Asíncrona vs síncrona"] = self.asincrona
         if self.parametros is not None:
             self.senal.actualizar(self.parametros)
+            self.asincrona.actualizar(self.parametros)
         self.seleccionar("Enlace")
 
     def _ajustar_tamano(self) -> None:
@@ -110,6 +114,7 @@ class App(tk.Tk):
         senal = getattr(self, "senal", None)  # aún no existe mientras se arma la columna
         if senal is not None:
             senal.actualizar(parametros)
+            self.asincrona.actualizar(parametros)
 
     def reiniciar(self) -> None:
         # Sin simulación todavía (fases 4 y 5): solo restablece el estado visible.
