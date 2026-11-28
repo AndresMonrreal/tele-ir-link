@@ -1,0 +1,66 @@
+"""Piezas comunes de las pruebas de la interfaz (Tk) sin depender del reloj real."""
+
+import pytest
+
+
+class RelojFalso:
+    """Reloj que solo avanza cuando la prueba lo dice."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+    def avanzar(self, segundos):
+        self.t += segundos
+
+
+@pytest.fixture
+def app():
+    """La ventana de la app, sin ciclos pendientes de arranque; se omite sin pantalla."""
+    import tkinter
+
+    from tele_ir_link.ui.app import App
+    try:
+        a = App()
+    except tkinter.TclError:
+        pytest.skip("sin pantalla")
+    a.update()
+    for pagina in (a.senal, a.asincrona):
+        if pagina._debounce is not None:      # el redibujado diferido del arranque
+            pagina.after_cancel(pagina._debounce)
+            pagina._debounce = None
+        pagina._aplicar()
+        pagina.rep.cancelar()
+    a.enlace.rep.cancelar()
+    yield a
+    a.destroy()
+
+
+@pytest.fixture
+def reloj():
+    return RelojFalso()
+
+
+@pytest.fixture
+def paso(reloj):
+    """Avanza un reproductor a mano: mueve el reloj falso y corre un solo ciclo."""
+
+    def _paso(pagina, segundos):
+        reloj.avanzar(segundos)
+        pagina.rep._tick()
+        pagina.rep.cancelar()        # el ciclo se reprograma con after(); aquí no corre solo
+
+    return _paso
+
+
+@pytest.fixture
+def usar_reloj(reloj):
+    """Pone el reloj falso en el reproductor de una pestaña."""
+
+    def _usar(pagina):
+        pagina.rep.cancelar()
+        pagina.rep.reloj = reloj
+
+    return _usar

@@ -251,8 +251,10 @@ class Reproductor:
     """Progreso 0..1 animado con after(). Pausar congela y no programa más ciclos."""
 
     def __init__(self, widget: tk.Misc, dibujar: Callable[[float], None],
-                 iconos: Callable[[], None], duracion: float = 5.0) -> None:
+                 iconos: Callable[[], None], duracion: float = 5.0,
+                 reloj: Callable[[], float] = time.monotonic) -> None:
         self.widget, self.dibujar, self.iconos = widget, dibujar, iconos
+        self.reloj = reloj                  # inyectable para probar sin depender del tiempo real
         self.duracion = duracion
         self.progreso = 0.0
         self.reproduciendo = True
@@ -266,23 +268,31 @@ class Reproductor:
         self.reproduciendo = True
         self.dibujar(0.0)
         self.iconos()
-        self._t = time.monotonic()
+        self._t = self.reloj()
         if self.widget.winfo_ismapped():
             self.iniciado = True
             self._programar()
+
+    def saltar(self, progreso: float) -> None:
+        """Va a un punto concreto y se queda en pausa (anterior / siguiente evento)."""
+        self.cancelar()
+        self.progreso = min(max(progreso, 0.0), 1.0)
+        self.reproduciendo = False
+        self.dibujar(self.progreso)
+        self.iconos()
 
     def alternar(self) -> None:
         self.reproduciendo = not self.reproduciendo
         self.iconos()
         if self.reproduciendo:
-            self._t = time.monotonic()
+            self._t = self.reloj()
             self._programar()
         else:
             self.cancelar()
 
     def reanudar(self) -> None:
         if self.reproduciendo:
-            self._t = time.monotonic()
+            self._t = self.reloj()
             self._programar()
 
     def cancelar(self) -> None:
@@ -296,7 +306,7 @@ class Reproductor:
 
     def _tick(self) -> None:
         self._after = None
-        ahora = time.monotonic()
+        ahora = self.reloj()
         if self.reproduciendo:
             self.progreso = min(1.0, self.progreso + (ahora - self._t) / self.duracion)
         self._t = ahora

@@ -87,8 +87,13 @@ def evaluar_metodos(enviada: bytes, recibida: bytes, en_uso: str) -> list[FilaMe
 
 
 def distancia_hamming(enviada: bytes, recibida: bytes) -> int | None:
-    """None mientras hamming.py no tenga una función de distancia ("Pendiente" en pantalla)."""
-    return None
+    """Distancia de Hamming entre lo enviado y lo recibido, o None ("Pendiente").
+
+    Usa ``hamming.distancia_hamming(a, b)`` si existe; el módulo se consulta en cada
+    llamada, así que empieza a funcionar solo cuando esa función llegue al repo.
+    """
+    funcion = getattr(hamming, "distancia_hamming", None)
+    return None if funcion is None else funcion(enviada, recibida)
 
 
 # --- ejemplo de corrección con Hamming (7,4)

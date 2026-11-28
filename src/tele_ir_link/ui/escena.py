@@ -16,6 +16,8 @@ class EscenaTrama:
     medio: str             # clave en canal.MEDIOS
     t_salida_s: float      # instante en que A empieza a transmitir la trama
     primer_envio: bool = True
+    distancia_m: float | None = None      # None: la de la columna
+    evento: tuple[int, int] | None = None  # (n, total) en la lista de eventos del enlace
 
     @property
     def volteados(self) -> list[int]:

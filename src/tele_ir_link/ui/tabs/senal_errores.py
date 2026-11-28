@@ -46,6 +46,7 @@ class PestanaSenal(PaginaDesplazable):
         self.w0 = 0                       # primer byte de la ventana de 2 bytes
         self._t = (0.0, 0.0)
         self._debounce: str | None = None
+        self._fija: EscenaTrama | None = None
         self._construir()
         self.osc = Osciloscopio(self.cv, fuentes)
         self.rep = Reproductor(self, self._dibujar_progreso, self._iconos,
@@ -101,10 +102,11 @@ class PestanaSenal(PaginaDesplazable):
         self.poner(self.tabla, 304, 662)
         fila = tk.Frame(w, bg=theme.PAPEL)
         self.poner(fila, 304, 884)
-        tk.Label(fila, text="Distancia de Hamming entre lo enviado y lo recibido:",
-                 font=self.f.cuerpo_medio, fg=theme.TINTA, bg=theme.PAPEL).pack(side="left")
-        tk.Label(fila, text="Pendiente", font=self.f.etiqueta_medio, fg=theme.TINTA2,
-                 bg=theme.RESALTADOR, padx=6).pack(side="left", padx=(8, 0))
+        self.v_ham_titulo = tk.StringVar()
+        tk.Label(fila, textvariable=self.v_ham_titulo, font=self.f.cuerpo_medio,
+                 fg=theme.TINTA, bg=theme.PAPEL).pack(side="left")
+        self.insignia_ham = tk.Label(fila, text="Pendiente", font=self.f.etiqueta_medio,
+                                     fg=theme.TINTA2, bg=theme.RESALTADOR, padx=6)
         self.v_ham = tk.StringVar()
         tk.Label(w, textvariable=self.v_ham, font=self.f.cuerpo, fg=theme.TINTA2,
                  bg=theme.PAPEL, justify="left", wraplength=712,
@@ -120,6 +122,7 @@ class PestanaSenal(PaginaDesplazable):
     def actualizar(self, p: Parametros) -> None:
         """Recibe los parámetros nuevos (con una pequeña espera para no redibujar al arrastrar)."""
         self.p = p
+        self._fija = None                  # un cambio en la columna vuelve a la escena normal
         if self._debounce is not None:
             self.after_cancel(self._debounce)
         self._debounce = self.after(60, self._aplicar)
@@ -128,15 +131,23 @@ class PestanaSenal(PaginaDesplazable):
         self._debounce = None
         if self.p is None:
             return
-        nueva = demo.escena_demo(self.p)
+        nueva = self._fija or demo.escena_demo(self.p)
         if self.escena is None or nueva.recibida != self.escena.recibida \
-                or nueva.medio != self.escena.medio:
+                or nueva.medio != self.escena.medio or nueva.seq != self.escena.seq:
             malos = nueva.bytes_danados
             self.w0 = senal.ventana_bits(malos[0] if malos else 0, len(nueva.recibida))
         self.escena = nueva
         self.w0 = senal.ventana_bits(self.w0, len(nueva.recibida))
         self._dibujar_inferior()
         self._reiniciar()
+
+    def mostrar_escena(self, escena: EscenaTrama) -> None:
+        """Muestra una trama concreta (por ejemplo la que se abre desde el Enlace)."""
+        if self._debounce is not None:
+            self.after_cancel(self._debounce)
+            self._debounce = None
+        self._fija = escena
+        self._aplicar()
 
     # ------------------------------------------------------------------ cálculo de la ventana
     def _ventana(self) -> DatosOsc:
@@ -153,10 +164,11 @@ class PestanaSenal(PaginaDesplazable):
             ini, fin = max(zg[0] - b0, 0), min(zg[1] - b0, N_BITS - 1)
             zona = (ini, fin) if ini <= fin else None
         semilla = e.seq * 100_003 + self.w0 * 101 + zlib.crc32(e.medio.encode())
-        sigma = senal.ruido_sigma(medio.snr_db(p.distancia_m))
+        distancia = e.distancia_m if e.distancia_m is not None else p.distancia_m
+        sigma = senal.ruido_sigma(medio.snr_db(distancia))
         muestras = senal.senal_recibida(rec, perfil, sigma=sigma, zona=zona, semilla=semilla)
         t_bit = senal.duracion_bit_s(medio.velocidad_bps)
-        t_ini = e.t_salida_s + medio.retardo_propagacion_s(p.distancia_m) + b0 * t_bit
+        t_ini = e.t_salida_s + medio.retardo_propagacion_s(distancia) + b0 * t_bit
         self._t = (t_ini, t_ini + N_BITS * t_bit)
         return DatosOsc(env, rec, perfil, t_bit, vol=vol, zona=zona, muestras=muestras)
 
@@ -276,8 +288,10 @@ class PestanaSenal(PaginaDesplazable):
         e = self.escena
         n = len(e.volteados)
         self.v_titulo.set(f"Señal de la trama {e.seq}")
-        self.v_sub.set("Primer envío, dañada en el canal" if n else "Primer envío, sin daño")
-        self.v_evento.set(f"Evento {demo.EVENTO_DEMO[0]} de {demo.EVENTO_DEMO[1]}")
+        envio = "Primer envío" if e.primer_envio else "Reenvío"
+        self.v_sub.set(f"{envio}, dañada en el canal" if n else f"{envio}, sin daño")
+        ev = e.evento or demo.EVENTO_DEMO
+        self.v_evento.set(f"Evento {ev[0]} de {ev[1]}")
         cuando = {0: "llega a B sin errores", 1: "llega a B con 1 bit invertido"}.get(
             n, f"llega a B con {n} bits invertidos")
         self.v_evento_txt.set(f"La trama {e.seq} {cuando}.")
@@ -313,8 +327,18 @@ class PestanaSenal(PaginaDesplazable):
         malos = e.bytes_danados
         donde = f" los {_lista_bytes(malos)}" if len(malos) > 1 else \
             (f" el {_lista_bytes(malos)}" if malos else " la trama")
-        self.v_ham.set("Falta una función de distancia en hamming.py. Sería el número de "
-                       f"posiciones de bit en las que difieren{donde}.")
+        distancia = errores.distancia_hamming(e.enviada, e.recibida)
+        titulo = "Distancia de Hamming entre lo enviado y lo recibido:"
+        if distancia is None:            # hamming.py todavía no tiene distancia_hamming
+            self.v_ham_titulo.set(titulo)
+            self.insignia_ham.pack(side="left", padx=(8, 0))
+            self.v_ham.set("Falta distancia_hamming(a, b) en hamming.py. Sería el número de "
+                           f"posiciones de bit en las que difieren{donde}.")
+        else:
+            self.v_ham_titulo.set(f"{titulo} {distancia} bit{'s' if distancia != 1 else ''}.")
+            self.insignia_ham.pack_forget()
+            self.v_ham.set("Es el número de posiciones de bit en las que difieren"
+                           f"{donde}.")
         self._dibujar_hamming(len(e.volteados))
 
     def _dibujar_hamming(self, n_invertidos: int) -> None:

@@ -8,6 +8,7 @@ from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.tabs.asincrona_sincrona import PestanaAsincrona
+from tele_ir_link.ui.tabs.enlace import PestanaEnlace
 from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
 from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
@@ -45,11 +46,15 @@ class App(tk.Tk):
             self.paginas[nombre] = PestanaPendiente(self.area, self.fuentes, nombre, frase)
         self.senal = PestanaSenal(self.area, self.fuentes)
         self.paginas["Señal y errores"] = self.senal
+        self.enlace = PestanaEnlace(self.area, self.fuentes, self.abrir_senal,
+                                    self.v_estado.set)
+        self.paginas["Enlace"] = self.enlace
         self.asincrona = PestanaAsincrona(self.area, self.fuentes)
         self.paginas["Asíncrona vs síncrona"] = self.asincrona
         if self.parametros is not None:
             self.senal.actualizar(self.parametros)
             self.asincrona.actualizar(self.parametros)
+            self.enlace.actualizar(self.parametros)
         self.seleccionar("Enlace")
 
     def _ajustar_tamano(self) -> None:
@@ -115,10 +120,17 @@ class App(tk.Tk):
         if senal is not None:
             senal.actualizar(parametros)
             self.asincrona.actualizar(parametros)
+            self.enlace.actualizar(parametros)
+
+    def abrir_senal(self, escena) -> None:
+        """Desde la bitácora del Enlace: abre "Señal y errores" en esa trama."""
+        self.senal.mostrar_escena(escena)
+        self.seleccionar("Señal y errores")
 
     def reiniciar(self) -> None:
-        # Sin simulación todavía (fases 4 y 5): solo restablece el estado visible.
-        self.v_estado.set("Listo")
+        """"Reiniciar transmisión": repite el enlace desde el inicio."""
+        if hasattr(self, "enlace"):
+            self.enlace.reiniciar()
 
 
 def main() -> None:
