@@ -56,3 +56,35 @@ def decodificar(codigo):
     datos = lista_bits[3] * 8 + lista_bits[5] * 4 + lista_bits[6] * 2 + lista_bits[7]
 
     return datos, posicion_error
+
+
+def distancia_hamming(a: bytes, b: bytes) -> int:
+    # Cuenta cuántos bits son distintos entre a y b
+    # si no miden lo mismo no se pueden comparar bit por bit
+    if len(a) != len(b):
+        raise ValueError("a y b deben medir lo mismo")
+
+    distintos = 0
+    for i in range(len(a)):
+        # el XOR da 1 justo en los bits que son diferentes
+        diferencias = a[i] ^ b[i]
+        # contamos esos unos
+        distintos = distintos + bin(diferencias).count("1")
+    return distintos
+
+
+def distancia_minima() -> int:
+    # Distancia mínima del código (7,4):
+    # comparamos cada palabra de codificar() contra todas las demás
+    # y nos quedamos con la distancia más chica
+    palabras = []
+    for numero in range(16):
+        palabras.append(bytes([codificar(numero)]))
+
+    minima = 8  # empezamos con un valor grande (un byte tiene 8 bits)
+    for i in range(16):
+        for j in range(i + 1, 16):
+            distancia = distancia_hamming(palabras[i], palabras[j])
+            if distancia < minima:
+                minima = distancia
+    return minima
