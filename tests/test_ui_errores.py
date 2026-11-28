@@ -69,9 +69,17 @@ def test_error_en_el_check_lo_detecta_el_metodo_en_uso():
     assert filas["crc"].detecta
 
 
-def test_distancia_de_hamming_pendiente():
+def test_distancia_de_hamming_pendiente_si_la_funcion_falta(monkeypatch):
+    """Simula que hamming.py aún no tiene distancia_hamming, sea cual sea el estado del repo."""
+    monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
     e = demo.escena_demo(_params())
     assert errores.distancia_hamming(e.enviada, e.recibida) is None
+
+
+def test_distancia_de_hamming_usa_la_funcion_real():
+    e = demo.escena_demo(_params())
+    assert errores.distancia_hamming(e.enviada, e.recibida) == 8
+    assert errores.distancia_hamming(e.enviada, e.recibida) ==         hamming.distancia_hamming(e.enviada, e.recibida)
 
 
 def test_ejemplo_hamming_usa_hamming_py():
