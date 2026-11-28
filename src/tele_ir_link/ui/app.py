@@ -8,6 +8,7 @@ from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
+from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
 PESTANAS: list[tuple[str, str]] = [
     ("Enlace", "Fase 4 (datos demo) y fase 5 (real, cuando feat/arq esté en main)."),
@@ -41,6 +42,10 @@ class App(tk.Tk):
         self.paginas: dict[str, tk.Frame] = {}
         for nombre, frase in PESTANAS:
             self.paginas[nombre] = PestanaPendiente(self.area, self.fuentes, nombre, frase)
+        self.senal = PestanaSenal(self.area, self.fuentes)
+        self.paginas["Señal y errores"] = self.senal
+        if self.parametros is not None:
+            self.senal.actualizar(self.parametros)
         self.seleccionar("Enlace")
 
     def _ajustar_tamano(self) -> None:
@@ -101,7 +106,10 @@ class App(tk.Tk):
         self.pestana = nombre
 
     def _al_cambiar(self, parametros: Parametros) -> None:
-        self.parametros = parametros  # las pestañas lo leerán en las fases siguientes
+        self.parametros = parametros
+        senal = getattr(self, "senal", None)  # aún no existe mientras se arma la columna
+        if senal is not None:
+            senal.actualizar(parametros)
 
     def reiniciar(self) -> None:
         # Sin simulación todavía (fases 4 y 5): solo restablece el estado visible.

@@ -72,3 +72,43 @@ def test_ventana_se_construye_si_hay_pantalla():
         assert app.parametros is not None
     finally:
         app.destroy()
+
+
+def test_pestana_senal_pausar_congela_y_cubre_todos_los_medios():
+    import time
+    import tkinter
+
+    from tele_ir_link.ui.app import App
+    try:
+        app = App()
+    except tkinter.TclError:
+        pytest.skip("sin pantalla")
+
+    def bombear(segundos):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < segundos:
+            app.update()
+
+    try:
+        app.seleccionar("Señal y errores")
+        app.update()
+        pagina = app.senal
+        pagina._aplicar()
+        pagina.duracion = 0.4
+        pagina._reiniciar()
+        bombear(0.1)
+        pagina._alternar()                      # pausa
+        antes = pagina.progreso
+        bombear(0.3)
+        assert not pagina.reproduciendo and pagina.progreso == antes < 1.0
+        pagina._alternar()                      # reanuda hasta terminar
+        bombear(0.8)
+        assert pagina.progreso == 1.0
+        for clave in MEDIOS:                    # cada perfil de señal se dibuja sin error
+            app.columna.v_medio.set(MEDIOS[clave].nombre)
+            app.columna._al_cambiar_medio()
+            pagina._aplicar()
+            pagina._dibujar_progreso()
+            app.update()
+    finally:
+        app.destroy()
