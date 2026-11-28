@@ -218,6 +218,9 @@ def texto_evento(esc: Escenario, k: int) -> str:
         return (f"A empieza a enviar la trama {primero.seq}." if primero
                 else "Sin eventos.")
     e = esc.eventos[k - 1]
+    if e.tipo is TipoEvento.TEMPORIZADOR:
+        return (f"Vence el temporizador de la trama {e.seq}."
+                + (f" {e.descripcion}." if e.descripcion else ""))
     nombre = e.tipo.value if e.tipo is not TipoEvento.DATOS else "Trama"
     if e.estado is Estado.PERDIDA:
         return f"{nombre} {e.seq} no llega a B. {e.descripcion}."

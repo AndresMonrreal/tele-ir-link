@@ -267,7 +267,7 @@ class PestanaEnlace(PaginaDesplazable):
                 self._trama(ev, tm, off, xc)
         # respuestas (borde blanco debajo para que se vean sobre las tramas)
         for ev in esc.eventos:
-            if ev.tipo is not TipoEvento.DATOS:
+            if ev.tipo in (TipoEvento.ACK, TipoEvento.NAK):
                 self._respuesta(ev, tm, off, xc)
 
         # anotaciones
@@ -282,6 +282,8 @@ class PestanaEnlace(PaginaDesplazable):
                     color = {Estado.DANADA: theme.ERROR, Estado.PERDIDA: theme.PERDIDA,
                              Estado.DESCARTADA: theme.DATOS}[ev.estado]
                     cv.create_text(cx, 199, text=texto, fill=color, font=self.f.etiqueta)
+            elif ev.tipo is TipoEvento.TEMPORIZADOR:
+                self._temporizador(ev, off, xc)
             elif ev.tipo is TipoEvento.NAK and ev.t <= self.cursor + E.EPS:
                 x1 = E.x_de_t(ev.t * 1e6, off)          # llegada del NAK a A
                 cv.create_text(x1, 18, text=E.texto_retroceso(esc, ev.seq), fill=theme.ERROR,
@@ -373,6 +375,19 @@ class PestanaEnlace(PaginaDesplazable):
         cv.create_text(b[0], 48, text=f"{ev.tipo.value} {ev.seq}",
                        fill=color if llego else theme.PERDIDA, font=self.f.etiqueta_medio)
 
+    def _temporizador(self, ev: Evento, off: float, xc: float) -> None:
+        """Marca "temporizador N" sobre la línea de A, en el instante en que vence."""
+        cv = self.cvd
+        x = E.x_de_t(ev.t * 1e6, off)
+        if x < E.X_BASE or x > 1104:
+            return
+        vencido = x <= xc + 0.5
+        color = theme.TINTA if vencido else theme.PERDIDA
+        cv.create_oval(x - 5, E.Y_A - 5, x + 5, E.Y_A + 5, fill=theme.RESALTADOR if vencido
+                       else theme.PAPEL, outline=color, width=2)
+        cv.create_text(x - 9, 46, text=f"temporizador {ev.seq}", anchor="e", fill=color,
+                       font=self.f.etiqueta_medio)
+
     def _dibujar_cifras(self, k: int) -> None:
         cv = self.cvf
         cv.delete("all")
@@ -462,7 +477,8 @@ class PestanaEnlace(PaginaDesplazable):
                 cv.create_line(0, y0 + 23, 1112, y0 + 23, fill=theme.REGLA_SUAVE)
             malo = ev.estado is Estado.DANADA or ev.tipo is TipoEvento.NAK
             apagado = ev.estado is Estado.PERDIDA
-            color_tipo = (theme.ERROR if malo else theme.PERDIDA if apagado else
+            color_tipo = (theme.ERROR if malo else theme.PERDIDA if apagado or
+                          ev.tipo is TipoEvento.TEMPORIZADOR else
                           theme.ACK if ev.tipo is TipoEvento.ACK else
                           theme.DATOS if ev.tipo is TipoEvento.DATOS else theme.TINTA)
             normal = theme.ERROR if malo else theme.TINTA2 if apagado else theme.TINTA

@@ -217,6 +217,123 @@ def test_distancia_de_hamming_se_usa_si_existe(monkeypatch):
     assert errores.distancia_hamming(b"\x00", b"\xff") == 8
 
 
+# --------------------------------------------------------------------- temporizador
+
+def escenario_con_temporizador():
+    """Trama 1 perdida; vence su temporizador y A la reenvía (Retroceda N, ventana 4)."""
+    medio = MEDIOS["par_trenzado_utp"]
+    mensaje = b"Hola desde el simulador de enlace de datos"[:30]
+    esc0 = Escenario([], mensaje, 12, "crc", "retroceda_n", 4, "par_trenzado_utp", 100.0)
+    trama = [armar_trama(k, TipoTrama.DATOS, esc0.fragmentos[k], "crc") for k in range(3)]
+    tf = [medio.tiempo_transmision_s(len(t)) for t in trama]
+    tp = medio.retardo_propagacion_s(100.0)
+    ta = medio.tiempo_transmision_s(len(armar_trama(0, TipoTrama.ACK, b"", "crc")))
+    D, A = Direccion.A_B, Direccion.B_A
+
+    def datos(k, s, estado, texto, recibida):
+        return Evento(s + tf[k] + tp, s, D, TipoEvento.DATOS, k, estado, texto, trama[k],
+                      recibida)
+
+    def ack(k, llegada_datos):
+        return Evento(llegada_datos + ta + tp, llegada_datos, A, TipoEvento.ACK, k,
+                      Estado.OK, f"La ventana avanza a {k + 1}")
+
+    ranura = tf[0]
+    vence = 6e-6                                          # el temporizador de la 1 vence aquí
+    d0 = datos(0, 0.0, Estado.OK, "CRC correcto", trama[0])
+    d1 = datos(1, ranura, Estado.PERDIDA, "Perdida en el canal", None)
+    d2 = datos(2, 2 * ranura, Estado.DESCARTADA, "B la descarta porque espera la 1", trama[2])
+    d1r = datos(1, vence, Estado.OK, "Reenvío recibido, CRC correcto", trama[1])
+    d2r = datos(2, vence + tf[1], Estado.OK, "Reenvío recibido, CRC correcto", trama[2])
+    temporizador = Evento(vence, vence, D, TipoEvento.TEMPORIZADOR, 1, Estado.OK,
+                          "A reenvía desde la 1")
+    eventos = [d0, ack(0, d0.t), d1, d2, temporizador, d1r, ack(1, d1r.t), d2r, ack(2, d2r.t)]
+    return Escenario(sorted(eventos, key=lambda e: e.t), mensaje, 12, "crc", "retroceda_n", 4,
+                     "par_trenzado_utp", 100.0)
+
+
+@pytest.fixture(scope="module")
+def esc_t():
+    return escenario_con_temporizador()
+
+
+def _k_temporizador(esc):
+    return 1 + next(i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.TEMPORIZADOR)
+
+
+def test_el_escenario_de_prueba_respeta_las_reglas_del_temporizador(esc_t):
+    venc = next(e for e in esc_t.eventos if e.tipo is TipoEvento.TEMPORIZADOR)
+    assert venc.t == venc.t_salida and venc.direccion is Direccion.A_B
+    assert venc.enviada is None and venc.recibida is None
+    reenvios = [e for e in esc_t.eventos if e.tipo is TipoEvento.DATOS and e.seq == venc.seq
+                and e.t_salida >= venc.t]
+    assert len(reenvios) == 1                              # el reenvío es un evento de DATOS aparte
+    assert [e.t for e in esc_t.eventos] == sorted(e.t for e in esc_t.eventos)
+    assert sum(1 for e in esc_t.eventos if e.tipo is TipoEvento.TEMPORIZADOR) == 1
+
+
+def test_el_temporizador_no_cuenta_como_envio_ni_retransmision(esc_t):
+    fin = esc_t.eventos[-1].t
+    venc = esc_t.eventos[_k_temporizador(esc_t) - 1].t
+    c = E.cifras(esc_t, fin)
+    assert c.enviadas == 5                                 # D0, D1, D2 y los reenvíos de 1 y 2
+    assert c.retrans == 2 and (c.danadas, c.perdidas) == (0, 1)
+    assert c.utiles == 3 and c.eficiencia == pytest.approx(3 / 5)
+    assert E.retransmisiones(esc_t) == {
+        i for i, e in enumerate(esc_t.eventos)
+        if e.tipo is TipoEvento.DATOS and e.t_salida >= venc}
+    assert [g.seq for g in E.grupo_reenvio(esc_t, fin)] == [1, 2]
+    assert all(e.tipo is TipoEvento.DATOS for e in E.enviados_hasta(esc_t, fin))
+    assert E.indice_evento(esc_t, fin) == len(esc_t.eventos) == 9   # sí es un evento de la lista
+
+
+def test_texto_y_enlace_a_la_senal_del_temporizador(esc_t):
+    k = _k_temporizador(esc_t)
+    assert E.texto_evento(esc_t, k) == ("Vence el temporizador de la trama 1. "
+                                        "A reenvía desde la 1.")
+    assert E.evento_para_senal(esc_t, k) is None           # la 1 se perdió: no hay señal que ver
+
+
+def test_estados_de_fragmentos_con_temporizador(esc_t):
+    t = esc_t.eventos[_k_temporizador(esc_t) - 1].t
+    assert E.estados_fragmentos(esc_t, t) == ["confirmada", "en vuelo", "en vuelo"]
+    assert E.ventana_emisor(esc_t, t) == (1, 2)
+
+
+def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
+    from tele_ir_link.ui import theme
+
+    pg = app.enlace
+    pg.rep.cancelar()
+    pg.esc = esc_t
+    pg.t_total = E.duracion_total(esc_t)
+    venc = esc_t.eventos[_k_temporizador(esc_t) - 1].t
+    dibujadas = []
+    original = pg._respuesta
+    pg._respuesta = lambda ev, *a: (dibujadas.append(ev.tipo), original(ev, *a))
+
+    def marca():
+        textos = [pg.cvd.itemcget(i, "fill") for i in pg.cvd.find_all()
+                  if pg.cvd.type(i) == "text"
+                  and pg.cvd.itemcget(i, "text") == "temporizador 1"]
+        assert len(textos) == 1
+        return textos[0]
+
+    pg.cursor, pg._idx_cache = venc + 1e-6, -1             # ya venció
+    pg._dibujar_todo()
+    assert marca() == theme.TINTA
+    pg.cursor, pg._idx_cache = venc - 1e-6, -1             # todavía por ocurrir: en gris
+    pg._dibujar_todo()
+    assert marca() == theme.PERDIDA
+    assert dibujadas and set(dibujadas) <= {TipoEvento.ACK, TipoEvento.NAK}   # sin flecha
+    pg.cursor, pg._idx_cache = esc_t.eventos[-1].t, -1
+    pg._dibujar_todo()
+    bitacora = [pg.cvb.itemcget(i, "text") for i in pg.cvb.find_all()
+                if pg.cvb.type(i) == "text"]
+    assert "Temporizador" in bitacora and "A reenvía desde la 1" in bitacora
+    assert pg.v_evento.get() == "Evento 9 de 9"
+
+
 # --------------------------------------------------------------------- pestaña (Tk), sin reloj real
 
 def test_pestana_enlace_reproduce_pausa_y_salta_entre_eventos(app, reloj, paso, usar_reloj):
