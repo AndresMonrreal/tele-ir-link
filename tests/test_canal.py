@@ -142,7 +142,8 @@ def test_retardo_satelite_geo():
 
 
 def test_la_trama_llega_hasta_que_pasa_el_retardo():
-    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0.5)
+    # semilla fija: el satélite tiene ruido de impulso y sin ella el test es aleatorio
+    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0.5, semilla=1)
     a.enviar(MENSAJE)
     assert b.recibir(timeout=0.01) is None   # todavía viaja (~0.12 s)
     inicio = time.monotonic()
@@ -151,7 +152,8 @@ def test_la_trama_llega_hasta_que_pasa_el_retardo():
 
 
 def test_escala_cero_es_instantaneo():
-    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0)
+    # semilla fija: el satélite tiene ruido de impulso y sin ella el test es aleatorio
+    a, b = CanalSimulado.crear_enlace(medio="satelite_geo", escala_tiempo=0, semilla=1)
     a.enviar(MENSAJE)
     assert b.recibir(timeout=0) == MENSAJE
 
