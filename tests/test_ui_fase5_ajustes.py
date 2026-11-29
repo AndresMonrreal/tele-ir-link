@@ -209,6 +209,159 @@ def test_utp_no_oculta_nada_si_cabe(app):
                                              if e.tipo is TipoEvento.ACK)
 
 
+AVISO_OCULTAS = "etiquetas ocultas"
+
+
+def test_infrarrojo_avisa_que_hay_etiquetas_ocultas_y_utp_no(app):
+    pg = app.enlace
+    pg.mostrar(simular_parametros(_p(medio="infrarrojo", distancia_m=1.0,
+                                     sentido=Sentido.SEMIDUPLEX, arq="rechazo_selectivo")))
+    pg.rep.cancelar()
+    pg.cursor, pg._idx_cache = pg.t_total * 0.4, -1
+    pg._dibujar_todo()
+    assert pg._rotulos_ocultos > 0
+    assert any(AVISO_OCULTAS in t for t in _textos(pg.cvd))
+    pg.mostrar(simular_parametros(_p(config_ruido=ConfigRuido(), medio="fibra_multimodo",
+                                     mensaje="hola")))
+    pg.rep.cancelar()
+    pg.cursor, pg._idx_cache = pg.t_total, -1
+    pg._dibujar_todo()
+    assert pg._rotulos_ocultos == 0
+    assert not any(AVISO_OCULTAS in t for t in _textos(pg.cvd))
+
+
+# --------------------------------------------------------------------- textos que no se tocan
+
+def _cajas_visibles(cv):
+    """Cajas de los textos que se ven enteros (sin las letras A/B, del margen, ni lo que el
+    lienzo recorta, como el número de una trama que apenas asoma por la derecha)."""
+    return [(cv.itemcget(i, "text"), cv.bbox(i)) for i in cv.find_all()
+            if cv.type(i) == "text" and cv.bbox(i)[0] >= E.X_BASE - 4
+            and cv.bbox(i)[2] <= int(cv.cget("width"))]
+
+
+def _tocan(cajas):
+    return [(a[0], b[0]) for k, a in enumerate(cajas) for b in cajas[k + 1:]
+            if a[1][0] < b[1][2] and b[1][0] < a[1][2]
+            and a[1][1] < b[1][3] and b[1][1] < a[1][3]]
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_ningun_texto_del_diagrama_ni_del_mensaje_se_toca(app, modo):
+    # el medio y la distancia salen de la tabla de medios: un enlace al límite, con tramas
+    # dañadas, perdidas y reenvíos seguidos
+    p = _p_enlace_al_limite(arq=modo)
+    pg = app.enlace
+    pg.mostrar(simular_parametros(p))
+    pg.rep.cancelar()
+    assert any(e.estado is Estado.DANADA for e in pg.esc.eventos)
+    tiempos = sorted({e.t for e in pg.esc.eventos}) + [pg.t_total]
+    tiempos = tiempos[::max(1, len(tiempos) // 14)] + [pg.t_total]     # unas 15 posiciones
+    ocultas = 0
+    for t in tiempos:
+        pg.cursor, pg._idx_cache = t, -1
+        pg._dibujar_todo()
+        assert not _tocan(_cajas_visibles(pg.cvd)), (modo, t)
+        assert not _tocan(_cajas_visibles(pg.cvm)), (modo, t)
+        ocultas += pg._rotulos_ocultos
+        textos = _textos(pg.cvd)
+        assert (pg._rotulos_ocultos > 0) == any(AVISO_OCULTAS in x for x in textos)
+        for i in pg.cvd.find_all():                      # el aviso y los rótulos caben a la derecha
+            if pg.cvd.type(i) == "text" and (AVISO_OCULTAS in pg.cvd.itemcget(i, "text")
+                                             or pg.cvd.itemcget(i, "text").startswith("A ")):
+                assert pg.cvd.bbox(i)[2] <= int(pg.cvd.cget("width"))
+                assert pg.cvd.bbox(i)[0] >= E.X_BASE - 4
+        retrocesos = [x for x in textos if x.startswith(("A retrocede", "A reenvía"))]
+        assert len(retrocesos) == len(set(retrocesos))   # la misma frase, una sola vez
+    assert ocultas > 0              # este enlace sí amontona rótulos: se avisó
+
+
+# --------------------------------------------------------------------- Comparar: textos
+
+def test_comparar_el_titulo_del_diagrama_no_queda_tapado(app):
+    pg = _abrir(app)
+    for modo in MODOS:
+        cv = pg.cvs[modo]
+        titulo = next(i for i in cv.find_all() if cv.type(i) == "text"
+                      and cv.itemcget(i, "text") == P.NOMBRES_ARQ[modo])
+        tapas = [i for i in cv.find_all() if cv.type(i) == "rectangle"
+                 and cv.itemcget(i, "fill") == theme.PAPEL]
+        assert tapas and titulo
+        assert cv.bbox(titulo)[3] <= min(cv.coords(i)[1] for i in tapas)   # ni la "y" se corta
+        assert cv.bbox(titulo)[3] <= int(cv.cget("height"))
+
+
+def test_comparar_un_modo_terminado_dice_cuando_termino_si_el_tramo_esta_vacio(app):
+    pg = _abrir(app)
+    pg.cursor = pg.t_total * 6               # el cursor común ya pasó el final de todos
+    pg._dibujar_todo()
+    for modo in MODOS:
+        textos = _textos(pg.cvs[modo])
+        fin = pg.escala.texto(C.tiempo_total(pg.corridas[modo]))
+        assert f"Terminó en {fin}, antes de este tramo" in textos
+    pg.cursor = 0.0                          # al inicio no hay nada que explicar
+    pg._dibujar_todo()
+    assert not any("antes de este tramo" in t for m in MODOS for t in _textos(pg.cvs[m]))
+
+
+# --------------------------------------------------------------------- un enlace que se cae
+# Combinación de la columna que hace caer el enlace en algunos modos pero no en todos: STP,
+# ruido "medio", fragmento 12 y ~140 m. A esa distancia el ruido del medio daña ~4 de cada 5
+# tramas; retroceda N (que repone más rápido) aguanta y pare y espere / selectivo se caen
+# en varias corridas. La distancia se calcula del medio (no es un valor fijo del canal).
+
+P_TRAMA_DANADA = 0.79       # probabilidad de que una trama llegue dañada que se busca
+
+
+def _distancia_enlace_al_limite(medio_clave: str, fragmento: int) -> float:
+    medio = MEDIOS[medio_clave]
+    bits = P.tamano_trama(fragmento, "crc") * 8
+    lo, hi = P.limites_distancia(medio)
+    for _ in range(60):                       # biseccion: la BER sube con la distancia
+        mid = (lo + hi) / 2
+        if 1 - (1 - medio.prob_error_bit(mid)) ** bits < P_TRAMA_DANADA:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def _p_enlace_al_limite(**cambios):
+    d = _distancia_enlace_al_limite("par_trenzado_stp", 12)
+    return _p(medio="par_trenzado_stp", distancia_m=d, ruido="medio",
+              config_ruido=NIVELES_RUIDO["medio"], fragmento=12, **cambios)
+
+
+def test_enlace_al_limite_algunos_modos_caen_y_el_mas_rapido_no_es_uno_de_ellos():
+    resumen = C.promediar(_p_enlace_al_limite(), corridas=5)
+    assert any(r.fallos for r in resumen.values())
+    assert not all(r.fallos == r.corridas for r in resumen.values())
+    entrega_max = max(r.entrega for r in resumen.values())
+    mejor = C.mas_rapido(resumen)
+    assert mejor is not None and resumen[mejor].entrega == entrega_max
+    # el modo que se cae cuenta su tiempo hasta la caída, que no puede ganar por rendirse antes
+    for r in resumen.values():
+        if r.entrega < entrega_max:
+            assert r.modo != mejor
+    assert "cayó en" in C.conclusion(resumen) and "hasta la caída" in C.conclusion(resumen)
+
+
+def test_comparar_muestra_el_aviso_de_enlace_caido_en_la_tarjeta(app):
+    pg = _abrir(app)
+    p = _p_enlace_al_limite()
+    pg.resumen = C.promediar(p, corridas=5)
+    pg.n_corridas = next(iter(pg.resumen.values())).corridas
+    pg._dibujar_tarjetas()
+    for modo, r in pg.resumen.items():
+        textos = _textos(pg.tarjetas[modo])
+        aviso = [t for t in textos if t.startswith("Enlace caído en")]
+        assert bool(aviso) == bool(r.fallos)
+        if r.fallos:
+            assert f"Enlace caído en {r.fallos} de {r.corridas} corridas" in aviso[0]
+        assert ("Más rápido" in textos) == (modo == C.mas_rapido(pg.resumen))
+        assert f"{r.entrega:.0%}" in textos
+
+
 # --------------------------------------------------------------------- experimentos.comparar_modos
 
 def test_comparar_modos_forma_y_repetibilidad():
@@ -322,6 +475,16 @@ def test_conclusion_avisa_si_otro_modo_repite_menos_tramas():
                  efi={"pare_espera": 0.9, "retroceda_n": 0.5, "rechazo_selectivo": 0.7})
     assert "Pare y espere repite menos tramas (eficiencia 90%) pero no es el más rápido." \
         in C.conclusion(r)
+
+
+def test_conclusion_no_habla_de_eficiencia_si_hubo_caidas():
+    t = {"pare_espera": 100e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6}
+    efi = {"pare_espera": 0.9, "retroceda_n": 0.5, "rechazo_selectivo": 0.7}
+    con = _resumen(t, efi=efi, fallos={"pare_espera": 0, "retroceda_n": 3,
+                                       "rechazo_selectivo": 0})
+    assert "repite menos tramas" not in C.conclusion(con)
+    sin = _resumen(t, efi=efi)
+    assert "repite menos tramas" in C.conclusion(sin)
 
 
 def test_conclusion_cuando_casi_empatan():

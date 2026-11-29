@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Callable
 
@@ -60,7 +61,7 @@ class PestanaEnlace(PaginaDesplazable):
         self.cursor = 0.0                             # s
         self._idx_cache = -1
         self._link: int | None = None                 # envío de DATOS que abre el enlace
-        self._rotulos: list[tuple[float, float]] = []
+        self._rotulos: dict[str, list[tuple[float, float]]] = {}
         self._simplex = False
         self._seg_por_marca = E.SEG_POR_MARCA_DEFECTO
         # simulación en un hilo: el hilo solo deja el resultado en la cola; Tk lo recoge
@@ -125,7 +126,7 @@ class PestanaEnlace(PaginaDesplazable):
 
         self.cvf = tk.Canvas(w, width=1112, height=64, bg=theme.PAPEL, highlightthickness=0)
         self._p(self.cvf, 304, 440)
-        self.cvm = tk.Canvas(w, width=1112, height=100, bg=theme.PAPEL, highlightthickness=0)
+        self.cvm = tk.Canvas(w, width=1112, height=114, bg=theme.PAPEL, highlightthickness=0)
         self._p(self.cvm, 304, 515)
         self.cvb = tk.Canvas(w, width=1112, height=324, bg=theme.PAPEL, highlightthickness=0)
         self._p(self.cvb, 304, 628)
@@ -330,7 +331,8 @@ class PestanaEnlace(PaginaDesplazable):
         cv.delete("all")
         tm = E.tiempos(esc)
         sc = self.escala
-        self._rotulos: list[tuple[float, float]] = []  # tramos de x ya ocupados por un rótulo
+        self._rotulos = {}                            # fila -> tramos de x ya ocupados
+        self._rotulos_ocultos = 0                     # rótulos omitidos por falta de sitio
         cur_us = sc.marcas(self.cursor)               # en marcas de la rejilla
         off = E.desplazamiento(cur_us)
         xc = E.x_de_t(cur_us, off)
@@ -362,33 +364,40 @@ class PestanaEnlace(PaginaDesplazable):
             if ev.tipo in (TipoEvento.ACK, TipoEvento.NAK):
                 self._respuesta(ev, tm, off, xc)
 
-        # anotaciones
+        # anotaciones. Prioridad cuando dos se encriman: arriba el reenvío y luego los
+        # retrocesos más recientes; abajo las tramas más recientes. Lo oculto sigue en la bitácora.
         for ev in esc.eventos:
-            if ev.tipo is TipoEvento.DATOS and ev.t <= self.cursor + E.EPS:
-                texto = E.etiqueta_anotacion(esc, ev, nombre)
-                if texto:
-                    tf = sc.marcas(E.duracion_dibujo(esc, ev, sc))
-                    s, tp = sc.marcas(ev.t_salida), sc.marcas(tm.tp)
-                    cx = E.x_de_t(s + tp + (tf / 2 if ev.estado is not Estado.PERDIDA
-                                            else tf / 2 - tp / 2), off)
-                    color = {Estado.DANADA: theme.ERROR, Estado.PERDIDA: theme.PERDIDA,
-                             Estado.DESCARTADA: theme.DATOS}[ev.estado]
-                    cv.create_text(cx, 199, text=texto, fill=color, font=self.f.etiqueta)
-            elif ev.tipo is TipoEvento.TEMPORIZADOR:
+            if ev.tipo is TipoEvento.TEMPORIZADOR:
                 self._temporizador(ev, off, xc)
-            elif ev.tipo is TipoEvento.NAK and ev.t <= self.cursor + E.EPS:
-                x1 = E.x_de_t(sc.marcas(ev.t), off)     # llegada del NAK a A
-                if ev.estado is Estado.OK:              # un NAK perdido o dañado no mueve a A
-                    cv.create_text(x1, 18, text=E.texto_retroceso(esc, ev.seq),
-                                   fill=theme.ERROR, font=self.f.cuerpo_medio)
         grupo = E.grupo_reenvio(esc, self.cursor)
         if grupo:
             xa = E.x_de_t(sc.marcas(grupo[0].t_salida), off)
             xb = E.x_de_t(sc.marcas(grupo[-1].t_salida + E.duracion_dibujo(esc, grupo[-1], sc)),
                           off)
             cv.create_line(xa, 36, xa, 30, xb, 30, xb, 36, fill=theme.TINTA, width=1.5)
-            cv.create_text((xa + xb) / 2, 18, fill=theme.TINTA, font=self.f.cuerpo_medio,
-                           text=E.frase_reenvio([g.seq for g in grupo]))
+            self._rotulo((xa + xb) / 2, 18, E.frase_reenvio([g.seq for g in grupo]), "arriba",
+                         self.f.cuerpo_medio, theme.TINTA)
+        vistos: set[str] = set()                     # la misma frase, una sola vez
+        for ev in sorted((e for e in esc.eventos if e.tipo is TipoEvento.NAK
+                          and e.estado is Estado.OK      # un NAK perdido o dañado no mueve a A
+                          and e.t <= self.cursor + E.EPS), key=lambda e: -e.t):
+            x1 = E.x_de_t(sc.marcas(ev.t), off)          # llegada del NAK a A
+            texto = E.texto_retroceso(esc, ev.seq)
+            if texto not in vistos and E.X_BASE <= x1 <= 1104:
+                vistos.add(texto)
+                self._rotulo(x1, 18, texto, "arriba", self.f.cuerpo_medio, theme.ERROR)
+        for ev in sorted((e for e in esc.eventos if e.tipo is TipoEvento.DATOS
+                          and e.t <= self.cursor + E.EPS), key=lambda e: -e.t):
+            texto = E.etiqueta_anotacion(esc, ev, nombre)
+            if texto:
+                tf = sc.marcas(E.duracion_dibujo(esc, ev, sc))
+                s0, tp = sc.marcas(ev.t_salida), sc.marcas(tm.tp)
+                cx = E.x_de_t(s0 + tp + (tf / 2 if ev.estado is not Estado.PERDIDA
+                                         else tf / 2 - tp / 2), off)
+                color = {Estado.DANADA: theme.ERROR, Estado.PERDIDA: theme.PERDIDA,
+                         Estado.DESCARTADA: theme.DATOS}[ev.estado]
+                if E.X_BASE <= cx <= 1104:
+                    self._rotulo(cx, 199, texto, "abajo", self.f.etiqueta, color)
 
         # lo que se salió por la izquierda no debe pisar las etiquetas A y B
         cv.create_rectangle(0, 0, E.X_BASE - 4, 270, fill=theme.PAPEL, outline="")
@@ -404,6 +413,15 @@ class PestanaEnlace(PaginaDesplazable):
         cv.create_rectangle(xc - ancho / 2, 246, xc + ancho / 2, 266, fill=theme.RESALTADOR,
                             outline="")
         cv.create_text(xc, 256, text=etiqueta, fill=theme.TINTA, font=self.f.dato)
+        if self._rotulos_ocultos:                     # a la derecha, o a la izquierda si ahí está el cursor
+            aviso = "Hay etiquetas ocultas por falta de espacio; están en la bitácora"
+            largo = self.f.etiqueta.measure(aviso)
+            if 1108 - largo > xc + ancho / 2 + 6:
+                cv.create_text(1108, 256, anchor="e", fill=theme.TINTA2, font=self.f.etiqueta,
+                               text=aviso)
+            else:
+                cv.create_text(E.X_BASE, 256, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
+                               text=aviso)
 
     def _trama(self, ev: Evento, tm: E.Tiempos, off: float, xc: float) -> None:
         cv = self.cvd
@@ -487,19 +505,32 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_text(x_texto, 48, text=texto, fill=color if llego else theme.PERDIDA,
                            font=self.f.etiqueta_medio)
 
-    def _hay_sitio(self, x: float, texto: str, ancla: str) -> bool:
-        """Reserva el sitio de un rótulo sobre la línea de A; False si se encimaría con otro.
+    def _hay_sitio(self, x: float, texto: str, ancla: str, fila: str = "respuestas",
+                   fuente: tkfont.Font | None = None) -> bool:
+        """Reserva el sitio de un rótulo en una fila; False si se encimaría con otro.
 
-        Los rótulos que no caben se omiten (el dato sigue en la bitácora). Van en el orden en
-        que se dibujan: primero los ACK y NAK, luego los temporizadores.
+        Los rótulos que no caben se omiten y se cuentan para el aviso "etiquetas ocultas" (el
+        dato sigue en la bitácora). Se reservan en orden de prioridad. Si el ancla ya está
+        fuera de la ventana, no se cuenta: no se vería de todos modos.
         """
-        ancho = self.f.etiqueta_medio.measure(texto)
+        ancho = (fuente or self.f.etiqueta_medio).measure(texto)
         x0 = x - ancho if ancla == "e" else x - ancho / 2
         tramo = (x0 - 3, x0 + ancho + 3)
-        if any(tramo[0] < b and a < tramo[1] for a, b in self._rotulos):
+        if not E.X_BASE <= x <= 1104:
             return False
-        self._rotulos.append(tramo)
+        ocupados = self._rotulos.setdefault(fila, [])
+        if tramo[0] < E.X_BASE or tramo[1] > 1112 or any(
+                tramo[0] < b and a < tramo[1] for a, b in ocupados):
+            self._rotulos_ocultos += 1
+            return False
+        ocupados.append(tramo)
         return True
+
+    def _rotulo(self, x: float, y: float, texto: str, fila: str, fuente: tkfont.Font,
+                color: str) -> None:
+        """Dibuja un rótulo centrado en ``x`` si hay sitio en su fila (ver ``_hay_sitio``)."""
+        if self._hay_sitio(x, texto, "center", fila, fuente):
+            self.cvd.create_text(x, y, text=texto, fill=color, font=fuente)
 
     def _temporizador(self, ev: Evento, off: float, xc: float) -> None:
         """Marca "temporizador N" sobre la línea de A, en el instante en que vence."""
@@ -550,7 +581,7 @@ class PestanaEnlace(PaginaDesplazable):
             texto_b = (f"B ya tiene {entregados} de {len(esc.mensaje)} bytes y espera la "
                        f"trama {espera}." if espera is not None
                        else f"B ya tiene los {len(esc.mensaje)} bytes del mensaje.")
-        cv.create_text(172, 12, anchor="w", fill=theme.TINTA2, font=self.f.cuerpo, text=texto_b)
+        cv.create_text(0, 105, anchor="w", fill=theme.TINTA2, font=self.f.cuerpo, text=texto_b)
         estados = E.estados_fragmentos(esc, self.cursor, self._simplex)
         m = max(esc.total, 1)
         gap = 8
@@ -559,7 +590,10 @@ class PestanaEnlace(PaginaDesplazable):
         if w0 < esc.total and not self._simplex:      # sin respuestas no hay ventana
             xa, xb = w0 * (cw + gap), w1 * (cw + gap) + cw
             cv.create_line(xa, 36, xa, 30, xb, 30, xb, 36, fill=theme.TINTA, width=1.5)
-            cv.create_text((xa + xb) / 2, 14, text="Ventana del emisor", fill=theme.TINTA,
+            ancho_v = self.f.cuerpo_medio.measure("Ventana del emisor")
+            izq = self.f.cuerpo_medio.measure("Mensaje fragmentado") + 12     # no pisa el título
+            centro = min(max((xa + xb) / 2, izq + ancho_v / 2), 1112 - ancho_v / 2)
+            cv.create_text(centro, 14, text="Ventana del emisor", fill=theme.TINTA,
                            font=self.f.cuerpo_medio)
         for k, estado in enumerate(estados):
             x = k * (cw + gap)

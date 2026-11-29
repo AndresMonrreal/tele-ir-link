@@ -349,12 +349,21 @@ class PestanaComparar(PaginaDesplazable):
                            text=(f"Enlace caído a los {sc.texto(fin)}" if res.caido
                                  else f"Terminó en {sc.texto(fin)}"))
 
-        cv.create_rectangle(0, 20, E.X_BASE - 4, ALTO_DIAGRAMA, fill=theme.PAPEL, outline="")
+        # tapa lo que se sale por la izquierda, sin cortar los descendentes del título (la "y")
+        y_tapa = 14 + self.f.cuerpo_medio.metrics("linespace") // 2 + 3
+        cv.create_rectangle(0, y_tapa, E.X_BASE - 4, ALTO_DIAGRAMA, fill=theme.PAPEL, outline="")
         for letra, sub, y in (("A", "emisor", Y_A), ("B", "receptor", Y_B)):
             cv.create_text(0, y - 6, text=letra, anchor="w", fill=theme.TINTA, font=self.f.marca)
             cv.create_text(0, y + 12, text=sub, anchor="w", fill=theme.TINTA2,
                            font=self.f.etiqueta)
         cv.create_line(xc, 30, xc, 122, fill=theme.TINTA, width=1.5)
+        if self.cursor > fin + E.EPS and not any(
+                ev.tipo is not TipoEvento.TEMPORIZADOR and E.X_BASE <= E.x_de_t(
+                    sc.marcas(ev.t), off) <= 1104 for ev in esc.eventos):
+            cv.create_text((E.X_BASE + 1104) / 2, (Y_A + Y_B) / 2, fill=theme.TINTA2,
+                           font=self.f.cuerpo, justify="center",
+                           text=(f"El enlace cayó en {sc.texto(fin)}, antes de este tramo"
+                                 if res.caido else f"Terminó en {sc.texto(fin)}, antes de este tramo"))
 
     def _trama(self, cv: tk.Canvas, esc, ev, tm: E.Tiempos, off: float, xc: float) -> None:
         sc = self.escala

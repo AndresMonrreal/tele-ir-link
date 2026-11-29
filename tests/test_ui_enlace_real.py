@@ -540,13 +540,16 @@ def test_el_diagrama_marca_la_trama_danada_que_paso_la_verificacion(app):
     from tele_ir_link.arq import Estadisticas
     pg.mostrar(Resultado(esc, Estadisticas(), b"", Sentido.DUPLEX))
     pg.rep.cancelar()
-    pg.cursor, pg._idx_cache = E.duracion_total(esc), -1
+    pg.cursor, pg._idx_cache = e.t, -1       # justo cuando llega la dañada que no se detectó
     pg._dibujar_todo()
     textos = _textos(pg.cvd)
-    llegadas = [x for x in esc.eventos if x.tipo is TipoEvento.DATOS and x.estado is Estado.DANADA]
+    llegadas = [x for x in esc.eventos if x.tipo is TipoEvento.DATOS and x.estado is Estado.DANADA
+                and x.t <= e.t]
     sin = sum(1 for x in llegadas if E.danada_sin_detectar(esc, x))
-    assert sin >= 1 and textos.count("dañada, VRC no la detectó") == sin
-    assert textos.count("VRC no coincide") == len(llegadas) - sin     # solo las que sí fallaron
+    # la más reciente es la de mayor prioridad: siempre se ve; las que se encimarían se ocultan
+    assert sin >= 1 and "dañada, VRC no la detectó" in textos
+    assert textos.count("dañada, VRC no la detectó") <= sin
+    assert textos.count("VRC no coincide") <= len(llegadas) - sin     # solo las que sí fallaron
 
 
 def test_la_simulacion_corre_en_un_hilo_y_no_bloquea(app, monkeypatch):
