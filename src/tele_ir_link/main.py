@@ -6,7 +6,7 @@ from tele_ir_link.arq import MODOS, NIVELES_RUIDO, Estadisticas, transmitir_simu
 from tele_ir_link.canal import ConfigRuido
 from tele_ir_link.tramas import METODOS
 
-MENSAJE_DEFECTO = "Hola, este es un mensaje de prueba del enlace infrarrojo."
+MENSAJE_DEFECTO = "Hola, este es un mensaje de prueba del simulador de enlace de datos."
 
 NOMBRES_ARQ = {
     "pare_espera": "Pare y espere",
