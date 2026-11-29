@@ -292,7 +292,14 @@ def test_las_estadisticas_cuadran_con_los_eventos(modo):
     assert stats.timeouts == sum(1 for e in esc.eventos if e.tipo is TipoEvento.TEMPORIZADOR)
     assert stats.tramas_utiles == esc.total
     assert stats.retransmisiones == len(datos) - len({e.seq for e in datos})
-    assert stats.errores_detectados >= sum(1 for e in datos if e.estado is Estado.DANADA)
+    # con CRC se detecta todo: errores_detectados son solo tramas de DATOS, sin ACK/NAK
+    assert stats.errores_detectados == sum(1 for e in datos if e.estado is Estado.DANADA)
+    respuestas = [e for e in esc.eventos if e.tipo in (TipoEvento.ACK, TipoEvento.NAK)]
+    assert stats.respuestas_danadas == sum(1 for e in respuestas if e.estado is Estado.DANADA)
+    # una trama corregida es una trama dañada o perdida: nunca hay más que tramas afectadas
+    afectadas = {e.seq for e in datos if e.estado in (Estado.DANADA, Estado.PERDIDA)}
+    assert stats.errores_corregidos <= len(afectadas)
+    assert stats.errores_corregidos <= stats.retransmisiones
 
 
 @pytest.mark.parametrize("modo", MODOS)
@@ -416,6 +423,7 @@ def test_trama_danada_se_pide_con_nak_sin_esperar_el_temporizador(monkeypatch, m
     nak = next(e for e in esc.eventos if e.tipo is TipoEvento.NAK)
     assert nak.seq == 0 and nak.estado is Estado.OK and nak.t_salida == pytest.approx(danada.t)
     assert stats.timeouts == 0 and stats.errores_detectados == 1
+    assert stats.respuestas_danadas == 0 and stats.errores_corregidos == 1
     # el reenvío sale cuando llega el NAK
     reenvio = next(e for e in esc.eventos if e.tipo is TipoEvento.DATOS and e.seq == 0
                    and e.estado is Estado.OK)
@@ -428,3 +436,133 @@ def test_semiduplex_sin_ruido_no_hay_temporizadores_con_ventana_grande():
         _, stats, _ = simular(MENSAJE * 4, modo, "crc", ConfigRuido(), 0,
                               sentido=Sentido.SEMIDUPLEX, **{**CORTO, "ventana": 64})
         assert stats.timeouts == 0 and stats.retransmisiones == 0
+
+
+# ------------------------------- qué cuentan errores_corregidos y errores_detectados
+
+def _fallar_respuesta(monkeypatch, n, como, tambien_datos=None):
+    """Pierde ("perder") o daña ("danar") la n-ésima respuesta de B; ``tambien_datos`` = (m, como)
+    hace lo mismo con la m-ésima trama de DATOS de A."""
+    visto = {"a": 0, "b": 0}
+
+    def por_canal(origen, destino, trama):
+        origen.enviar(trama)
+        recibida = destino.recibir(0.0)
+        visto[origen._lado] += 1
+        objetivo = (n, como) if origen._lado == "b" else tambien_datos
+        if objetivo and visto[origen._lado] == objetivo[0]:
+            if objetivo[1] == "perder":
+                return None
+            sucia = bytearray(recibida)
+            sucia[5 if origen._lado == "a" else 0] ^= 0x01
+            return bytes(sucia)
+        return recibida
+
+    monkeypatch.setattr(arq._Simulador, "_por_canal", staticmethod(por_canal))
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_un_ack_perdido_no_cuenta_como_error_corregido(monkeypatch, modo):
+    _fallar_respuesta(monkeypatch, 1, "perder")
+    recibido, stats, esc = _simular(modo, ConfigRuido(), 0, medio="fibra_multimodo")
+    assert recibido == MENSAJE
+    # ninguna trama de DATOS se dañó ni se perdió, aunque pare y espera y rechazo selectivo
+    # reenvían por el temporizador y retroceda N reenvía tramas sanas
+    assert stats.errores_corregidos == 0
+    assert stats.errores_detectados == 0 and stats.respuestas_danadas == 0
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_un_ack_danado_es_respuesta_danada_no_error_detectado(monkeypatch, modo):
+    _fallar_respuesta(monkeypatch, 1, "danar")
+    recibido, stats, _ = _simular(modo, ConfigRuido(), 0, medio="fibra_multimodo")
+    assert recibido == MENSAJE
+    assert stats.respuestas_danadas == 1
+    assert stats.errores_detectados == 0 and stats.errores_corregidos == 0
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_perdida_o_dano_de_una_trama_cuenta_una_sola_correccion(monkeypatch, modo):
+    # retroceda N reenvía 4 tramas (3 sanas) pero solo la 0 estaba mala
+    for como in ("perder", "danar"):
+        _fallar_primera_de_datos(monkeypatch, como)
+        recibido, stats, _ = _simular(modo, ConfigRuido(), 0, medio="fibra_multimodo")
+        assert recibido == MENSAJE
+        assert stats.errores_corregidos == 1
+        assert stats.errores_detectados == (1 if como == "danar" else 0)
+        if modo == "retroceda_n":
+            assert stats.retransmisiones == 4
+
+
+def test_un_reenvio_danado_de_una_trama_ya_entregada_no_cuenta(monkeypatch):
+    # pare y espera: se pierde el ACK de la 0, B ya la tiene; su reenvío llega dañado
+    _fallar_respuesta(monkeypatch, 1, "perder", tambien_datos=(2, "danar"))
+    recibido, stats, _ = _simular("pare_espera", ConfigRuido(), 0, medio="fibra_multimodo")
+    assert recibido == MENSAJE
+    assert stats.errores_detectados == 1 and stats.errores_corregidos == 0
+
+
+def test_en_simplex_no_se_corrige_nada():
+    for semilla in range(5):
+        recibido, stats, _ = _simular("pare_espera", RUIDOSO, semilla, sentido=Sentido.SIMPLEX)
+        assert stats.errores_corregidos == 0 and stats.retransmisiones == 0
+        assert stats.respuestas_danadas == 0
+
+
+def test_una_danada_sin_detectar_no_cuenta_como_corregida():
+    # sin verificación nada se detecta: lo dañado se entrega mal y no está "corregido"
+    for semilla in range(10):
+        recibido, stats, _ = simular(MENSAJE, "retroceda_n", "ninguno", RUIDOSO, semilla,
+                                     tam_fragmento=12)
+        assert stats.errores_detectados == 0
+        if recibido != MENSAJE:
+            return
+    pytest.fail("con ese ruido alguna corrida debía entregar el mensaje alterado")
+
+
+# ---------------------------------------------------------------------- tiempo total
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_tiempo_total_es_cuando_llega_el_ultimo_ack(modo):
+    _, stats, esc = _simular(modo, ConfigRuido(), 0, medio="fibra_multimodo")
+    acks = [e.t for e in esc.eventos if e.tipo is TipoEvento.ACK]
+    assert stats.tiempo_total_s == pytest.approx(max(acks))
+    _, stats, esc = _simular(modo, RUIDOSO, 3)
+    assert 0 < stats.tiempo_total_s <= esc.eventos[-1].t
+
+
+def test_pare_y_espera_es_el_mas_lento_aunque_su_eficiencia_sea_igual():
+    t = {m: _simular(m, ConfigRuido(), 0, medio="fibra_monomodo")[1] for m in MODOS}
+    assert all(s.eficiencia == 1.0 for s in t.values())
+    assert t["pare_espera"].tiempo_total_s > 2 * t["retroceda_n"].tiempo_total_s
+    assert t["pare_espera"].tiempo_total_s > 2 * t["rechazo_selectivo"].tiempo_total_s
+
+
+def test_tiempo_total_en_simplex_es_la_llegada_de_la_ultima_trama():
+    _, stats, esc = _simular("pare_espera", ConfigRuido(), 0, sentido=Sentido.SIMPLEX)
+    assert stats.tiempo_total_s == pytest.approx(esc.eventos[-1].t)
+
+
+# ------------------------------------------- lo que documenta arq.py (comportamientos)
+
+def test_en_retroceda_n_un_nak_mueve_la_base(monkeypatch):
+    # se pierde el ACK de la 0 y llega dañada la 1: el NAK de la 1 implica que la 0 llegó
+    _fallar_respuesta(monkeypatch, 1, "perder", tambien_datos=(2, "danar"))
+    recibido, stats, esc = _simular("retroceda_n", ConfigRuido(), 0, medio="fibra_multimodo")
+    assert recibido == MENSAJE
+    salidas_de_0 = [e for e in esc.eventos if e.tipo is TipoEvento.DATOS and e.seq == 0]
+    assert len(salidas_de_0) == 1                      # la base pasó a 1: la 0 no se reenvía
+    assert stats.timeouts == 0
+
+
+def test_con_enlace_caido_el_ultimo_temporizador_no_reenvia():
+    ruido = ConfigRuido(prob_perdida=1.0)
+    with pytest.raises(EnlaceCaido) as caida:
+        _simular("pare_espera", ruido, 0, max_reintentos=2)
+    esc = caida.value.escenario
+    ultimo = [e for e in esc.eventos if e.tipo is TipoEvento.TEMPORIZADOR][-1]
+    assert "reenvía" in ultimo.descripcion
+    assert not [e for e in esc.eventos if e.tipo is TipoEvento.DATOS
+                and e.t_salida >= ultimo.t - EPS]       # pero ya no sale nada
+    assert caida.value.stats.tiempo_total_s == pytest.approx(ultimo.t)
+

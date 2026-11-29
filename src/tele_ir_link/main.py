@@ -6,7 +6,7 @@ from tele_ir_link.arq import MODOS, NIVELES_RUIDO, Estadisticas, transmitir_simu
 from tele_ir_link.canal import ConfigRuido
 from tele_ir_link.tramas import METODOS
 
-MENSAJE_DEFECTO = "Hola desde la ESP32, este es un mensaje de prueba del enlace infrarrojo."
+MENSAJE_DEFECTO = "Hola, este es un mensaje de prueba del enlace infrarrojo."
 
 NOMBRES_ARQ = {
     "pare_espera": "Pare y espere",
@@ -35,7 +35,8 @@ def mostrar(modo: str, recibido: bytes, esperado: bytes, stats: Estadisticas) ->
     print(f"Resultado:           {estado}")
     print(f"Tramas enviadas:     {stats.tramas_enviadas} (necesarias: {stats.tramas_utiles})")
     print(f"Retransmisiones:     {stats.retransmisiones}")
-    print(f"Errores detectados:  {stats.errores_detectados}")
+    print(f"Errores detectados:  {stats.errores_detectados} (tramas de datos)")
+    print(f"ACK/NAK dañados:     {stats.respuestas_danadas}")
     print(f"Errores corregidos:  {stats.errores_corregidos}")
     print(f"Temporizadores:      {stats.timeouts}")
     print(f"Eficiencia:          {stats.eficiencia:.0%}")
@@ -61,12 +62,8 @@ def main() -> None:
 
     ruido = NIVELES_RUIDO[nivel]
     modos = list(MODOS) if arq == "comparar los tres" else [arq]
-    try:
-        for modo in modos:
-            correr(modo, mensaje, metodo, ruido)
-    except AttributeError as error:
-        print(f"\nFalta código de otro integrante ({error}). "
-              "Prueba con el método 'ninguno' mientras llega deteccion.py.")
+    for modo in modos:
+        correr(modo, mensaje, metodo, ruido)
 
 
 if __name__ == "__main__":
