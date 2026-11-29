@@ -110,7 +110,9 @@ def conclusion(resumen: dict[str, ResumenModo]) -> str:
                       f"en promedio, {menos:.0%} menos que {NOMBRES_ARQ[peor]} "
                       f"({formato_tiempo(con_tiempo[peor])}).")
     frugal = max(resumen, key=lambda m: resumen[m].eficiencia)
-    if frugal != mejor and resumen[frugal].eficiencia > resumen[mejor].eficiencia:
+    # con caídas la eficiencia promedia esas corridas como 0 y la comparación engaña
+    if (not any(r.fallos for r in resumen.values()) and frugal != mejor
+            and resumen[frugal].eficiencia > resumen[mejor].eficiencia):
         partes.append(f"{NOMBRES_ARQ[frugal]} repite menos tramas (eficiencia "
                       f"{resumen[frugal].eficiencia:.0%}) pero no es el más rápido.")
     caidos = [NOMBRES_ARQ[m] for m, r in resumen.items() if r.fallos]
