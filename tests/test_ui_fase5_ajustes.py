@@ -230,6 +230,52 @@ def test_infrarrojo_avisa_que_hay_etiquetas_ocultas_y_utp_no(app):
     assert not any(AVISO_OCULTAS in t for t in _textos(pg.cvd))
 
 
+# --------------------------------------------------------------------- textos que no se tocan
+
+def _cajas_visibles(cv):
+    """Cajas de los textos que se ven enteros (sin las letras A/B, del margen, ni lo que el
+    lienzo recorta, como el número de una trama que apenas asoma por la derecha)."""
+    return [(cv.itemcget(i, "text"), cv.bbox(i)) for i in cv.find_all()
+            if cv.type(i) == "text" and cv.bbox(i)[0] >= E.X_BASE - 4
+            and cv.bbox(i)[2] <= int(cv.cget("width"))]
+
+
+def _tocan(cajas):
+    return [(a[0], b[0]) for k, a in enumerate(cajas) for b in cajas[k + 1:]
+            if a[1][0] < b[1][2] and b[1][0] < a[1][2]
+            and a[1][1] < b[1][3] and b[1][1] < a[1][3]]
+
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_ningun_texto_del_diagrama_ni_del_mensaje_se_toca(app, modo):
+    # el medio y la distancia salen de la tabla de medios: un enlace al límite, con tramas
+    # dañadas, perdidas y reenvíos seguidos
+    p = _p_enlace_al_limite(arq=modo)
+    pg = app.enlace
+    pg.mostrar(simular_parametros(p))
+    pg.rep.cancelar()
+    assert any(e.estado is Estado.DANADA for e in pg.esc.eventos)
+    tiempos = sorted({e.t for e in pg.esc.eventos}) + [pg.t_total]
+    tiempos = tiempos[::max(1, len(tiempos) // 14)] + [pg.t_total]     # unas 15 posiciones
+    ocultas = 0
+    for t in tiempos:
+        pg.cursor, pg._idx_cache = t, -1
+        pg._dibujar_todo()
+        assert not _tocan(_cajas_visibles(pg.cvd)), (modo, t)
+        assert not _tocan(_cajas_visibles(pg.cvm)), (modo, t)
+        ocultas += pg._rotulos_ocultos
+        textos = _textos(pg.cvd)
+        assert (pg._rotulos_ocultos > 0) == any(AVISO_OCULTAS in x for x in textos)
+        for i in pg.cvd.find_all():                      # el aviso y los rótulos caben a la derecha
+            if pg.cvd.type(i) == "text" and (AVISO_OCULTAS in pg.cvd.itemcget(i, "text")
+                                             or pg.cvd.itemcget(i, "text").startswith("A ")):
+                assert pg.cvd.bbox(i)[2] <= int(pg.cvd.cget("width"))
+                assert pg.cvd.bbox(i)[0] >= E.X_BASE - 4
+        retrocesos = [x for x in textos if x.startswith(("A retrocede", "A reenvía"))]
+        assert len(retrocesos) == len(set(retrocesos))   # la misma frase, una sola vez
+    assert ocultas > 0              # este enlace sí amontona rótulos: se avisó
+
+
 # --------------------------------------------------------------------- Comparar: textos
 
 def test_comparar_el_titulo_del_diagrama_no_queda_tapado(app):
