@@ -37,7 +37,7 @@ ALTO_DIAGRAMA = 152
 Y_DIAGRAMAS = 96
 Y_A, Y_B = 50, 104               # líneas de A y B en cada mini diagrama
 Y_TARJETAS = Y_DIAGRAMAS + 3 * (ALTO_DIAGRAMA + 8) + 12
-ALTO_TARJETA = 182
+ALTO_TARJETA = 212
 ANCHO_TARJETA = (ANCHO - 2 * 16) // 3
 ESPERA_PARAMETROS_MS = 250
 SONDEO_MS = 30
@@ -435,14 +435,15 @@ class PestanaComparar(PaginaDesplazable):
                                     fill=theme.RESALTADOR, outline="")
                 cv.create_text(ANCHO_TARJETA - 14 - ancho / 2, 18, text="Más rápido",
                                fill=theme.TINTA, font=self.f.etiqueta_medio)
-            tiempo = "—" if r.tiempo_total_s is None else formato_tiempo(r.tiempo_total_s)
+            tiempo = formato_tiempo(r.tiempo_total_s)
             cv.create_text(14, 54, text=tiempo, anchor="w", fill=theme.TINTA, font=self.f.cifra)
             cv.create_text(14, 80, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
                            text=f"Tiempo total, promedio de {r.corridas} corridas")
             filas = [("Eficiencia", f"{r.eficiencia:.0%}"),
                      ("Retransmisiones", f"{r.retransmisiones:.1f}"),
                      ("Temporizadores", f"{r.timeouts:.1f}"),
-                     ("Tramas enviadas", f"{r.tramas_enviadas:.1f}")]
+                     ("Tramas enviadas", f"{r.tramas_enviadas:.1f}"),
+                     ("Entrega correcta", f"{r.entrega:.0%}")]
             for i, (nombre, valor) in enumerate(filas):
                 y = 104 + 15 * i
                 cv.create_text(14, y, text=nombre, anchor="w", fill=theme.TINTA2,
@@ -451,8 +452,10 @@ class PestanaComparar(PaginaDesplazable):
                                font=self.f.dato)
             propia = self.corridas.get(modo)
             if r.fallos:
-                cv.create_text(14, 170, anchor="w", fill=theme.ERROR, font=self.f.etiqueta_medio,
-                               text=f"Enlace caído en {r.fallos} de {r.corridas} corridas")
+                cv.create_text(14, 186, anchor="w", fill=theme.ERROR, font=self.f.etiqueta_medio,
+                               width=ANCHO_TARJETA - 28,
+                               text=f"Enlace caído en {r.fallos} de {r.corridas} corridas "
+                                    "(su tiempo cuenta hasta la caída)")
             elif propia is not None:
-                cv.create_text(14, 170, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
+                cv.create_text(14, 186, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
                                text=f"En la animación: {formato_tiempo(C.tiempo_total(propia))}")

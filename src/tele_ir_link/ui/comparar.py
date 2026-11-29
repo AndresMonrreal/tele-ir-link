@@ -67,28 +67,42 @@ def tiempo_total(res: Resultado) -> float:
     return E.duracion_total(res.escenario)
 
 
+def _comparables(resumen: dict[str, ResumenModo]) -> dict[str, float]:
+    """Tiempo promedio de los modos con la mejor entrega (y que entregaron algo).
+
+    El tiempo de una corrida caída cuenta hasta la caída, así que un modo que se rinde antes
+    parecería más rápido; solo se compara el tiempo entre modos que entregan igual de bien.
+    """
+    mejor = max(r.entrega for r in resumen.values())
+    if mejor <= 0:
+        return {}
+    return {m: r.tiempo_total_s for m, r in resumen.items() if r.entrega >= mejor - 1e-9}
+
+
 def mas_rapido(resumen: dict[str, ResumenModo]) -> str | None:
-    """Modo con menor tiempo total promedio (entre los que terminaron alguna corrida)."""
-    con_tiempo = {m: r.tiempo_total_s for m, r in resumen.items() if r.tiempo_total_s is not None}
+    """Modo con menor tiempo total promedio entre los que mejor entregan el mensaje."""
+    con_tiempo = _comparables(resumen)
     return min(con_tiempo, key=con_tiempo.get) if con_tiempo else None
 
 
 def conclusion(resumen: dict[str, ResumenModo]) -> str:
     """La frase de abajo: quién termina primero y por cuánto. Dice que es un promedio."""
     corridas = next(iter(resumen.values())).corridas
-    con_tiempo = {m: r.tiempo_total_s for m, r in resumen.items() if r.tiempo_total_s is not None}
+    con_tiempo = _comparables(resumen)
     cierre = f"Promedio de {corridas} corridas con distintas semillas."
     if not con_tiempo:
-        return (f"En las {corridas} corridas el enlace cayó con los tres modos: no hay tiempo "
-                "que comparar. Baja el ruido o acerca los extremos.")
+        return (f"En las {corridas} corridas el mensaje no llegó completo con ningún modo: no hay "
+                "tiempo que comparar. Baja el ruido o acerca los extremos.")
     mejor = min(con_tiempo, key=con_tiempo.get)
     peor = max(con_tiempo, key=con_tiempo.get)
     partes: list[str] = []
-    if len(con_tiempo) == 1:
-        partes.append(f"Solo {NOMBRES_ARQ[mejor]} llegó a terminar el mensaje "
-                      f"({formato_tiempo(con_tiempo[mejor])} en promedio).")
+    if len(con_tiempo) == 1 and len(resumen) > 1:
+        partes.append(f"{NOMBRES_ARQ[mejor]} es el que mejor entrega el mensaje "
+                      f"({resumen[mejor].entrega:.0%} de las corridas, "
+                      f"{formato_tiempo(con_tiempo[mejor])} en promedio); "
+                      "con los otros modos el tiempo no es comparable.")
     elif (con_tiempo[peor] - con_tiempo[mejor]) < UMBRAL_PARECIDO * con_tiempo[peor]:
-        partes.append("Los tres modos tardan casi lo mismo con estos parámetros "
+        partes.append("Los modos tardan casi lo mismo con estos parámetros "
                       f"(la diferencia es menor a {UMBRAL_PARECIDO:.0%}).")
     else:
         menos = 1 - con_tiempo[mejor] / con_tiempo[peor]
@@ -102,6 +116,6 @@ def conclusion(resumen: dict[str, ResumenModo]) -> str:
     caidos = [NOMBRES_ARQ[m] for m, r in resumen.items() if r.fallos]
     if caidos:
         total = sum(r.fallos for r in resumen.values())
-        partes.append(f"El enlace cayó en {total} corridas ({', '.join(caidos)}); "
-                      "esas no cuentan en el tiempo.")
+        partes.append(f"El enlace cayó en {total} corridas ({', '.join(caidos)}); en el "
+                      "promedio cuentan con el tiempo hasta la caída.")
     return " ".join(partes) + " " + cierre

@@ -221,12 +221,32 @@ def test_comparar_modos_forma_y_repetibilidad():
     assert a == X.comparar_modos(mensaje, NIVELES_RUIDO["medio"], corridas=6, tam_fragmento=12)
 
 
-def test_comparar_modos_con_enlace_caido_no_cuenta_su_tiempo():
+def test_comparar_modos_con_enlace_caido_cuenta_el_tiempo_hasta_la_caida():
     r = X.comparar_modos(P.MENSAJE_DEFECTO.encode(), ConfigRuido(prob_perdida=1.0), corridas=3,
                          tam_fragmento=12)
     for resumen in r.values():
-        assert resumen.fallos == 3 and resumen.tiempo_total_s is None
+        assert resumen.fallos == 3 and resumen.tiempo_total_s > 0
+        assert resumen.entrega == 0.0
         assert resumen.eficiencia == 0.0 and resumen.timeouts > 0
+
+
+def test_comparar_modos_entrega_es_la_fraccion_de_corridas_correctas():
+    r = X.comparar_modos(P.MENSAJE_DEFECTO.encode(), ConfigRuido(), corridas=3, tam_fragmento=12)
+    assert all(x.entrega == 1.0 for x in r.values())
+
+
+def test_comparar_modos_y_barrido_ruido_dan_el_mismo_tiempo_promedio():
+    mensaje, kw = P.MENSAJE_DEFECTO.encode(), dict(corridas=5, tam_fragmento=12, semilla=7)
+    # prob_bit bajo (terminan) y prob_perdida total no es un parámetro del barrido, así que el
+    # caso de enlace caído se compara con un max_reintentos mínimo y ruido muy alto
+    for valor, extra in ((0.002, {}), (0.2, {"max_reintentos": 1})):
+        barrido = X.barrido_ruido("prob_bit", [valor], mensaje=mensaje, **kw, **extra)
+        comp = X.comparar_modos(mensaje, ConfigRuido(prob_bit=valor), **kw, **extra)
+        for modo in MODOS:
+            s, c = barrido.series[modo], comp[modo]
+            assert c.tiempo_total_s == pytest.approx(s.tiempo_total_s[0])
+            assert c.entrega == pytest.approx(s.entrega[0])
+            assert c.fallos == s.fallos[0]
 
 
 def test_comparar_modos_se_puede_cancelar_y_valida():
@@ -280,11 +300,12 @@ def test_promediar_usa_los_parametros_de_la_columna():
     assert resumen["rechazo_selectivo"].tiempo_total_s < resumen["pare_espera"].tiempo_total_s
 
 
-def _resumen(tiempos, efi=None, fallos=None, corridas=20):
+def _resumen(tiempos, efi=None, fallos=None, corridas=20, entrega=None):
     efi = efi or {m: 0.5 for m in MODOS}
     fallos = fallos or {m: 0 for m in MODOS}
+    entrega = entrega or {m: 1.0 - fallos[m] / corridas for m in MODOS}
     return {m: X.ResumenModo(m, corridas, efi[m], 0.0, 1.0, 1.0, 10.0, tiempos[m], 0.0,
-                             fallos[m]) for m in MODOS}
+                             fallos[m], entrega[m]) for m in MODOS}
 
 
 def test_conclusion_dice_quien_gana_y_que_es_un_promedio():
@@ -309,14 +330,19 @@ def test_conclusion_cuando_casi_empatan():
 
 
 def test_conclusion_con_enlaces_caidos():
-    r = _resumen({"pare_espera": None, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6},
+    # Pare y espere se cayó siempre: su tiempo (hasta la caída) es el menor pero no gana
+    r = _resumen({"pare_espera": 10e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6},
                  fallos={"pare_espera": 20, "retroceda_n": 0, "rechazo_selectivo": 0})
     texto = C.conclusion(r)
-    assert "El enlace cayó en 20 corridas (Pare y espere)" in texto
-    todos = _resumen({m: None for m in MODOS}, fallos={m: 20 for m in MODOS})
-    assert "cayó con los tres modos" in C.conclusion(todos) and C.mas_rapido(todos) is None
-    uno = _resumen({"pare_espera": None, "retroceda_n": None, "rechazo_selectivo": 50e-6})
-    assert C.conclusion(uno).startswith("Solo Rechazo selectivo llegó a terminar")
+    assert C.mas_rapido(r) == "rechazo_selectivo"
+    assert "El enlace cayó en 20 corridas (Pare y espere)" in texto and "hasta la caída" in texto
+    todos = _resumen({m: 10e-6 for m in MODOS}, fallos={m: 20 for m in MODOS})
+    assert "no llegó completo con ningún modo" in C.conclusion(todos)
+    assert C.mas_rapido(todos) is None
+    uno = _resumen({"pare_espera": 10e-6, "retroceda_n": 20e-6, "rechazo_selectivo": 50e-6},
+                   fallos={"pare_espera": 20, "retroceda_n": 20, "rechazo_selectivo": 0})
+    assert C.mas_rapido(uno) == "rechazo_selectivo"
+    assert C.conclusion(uno).startswith("Rechazo selectivo es el que mejor entrega")
 
 
 # --------------------------------------------------------------------- la pestaña (Tk)

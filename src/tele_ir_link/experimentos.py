@@ -231,10 +231,12 @@ def ruido_impulso(valores: tuple[float, ...] | list[float] = PROB_RAFAGA_DEFECTO
 class ResumenModo:
     """Promedio de varias corridas de un modo de ARQ con los mismos parámetros de enlace.
 
-    ``tiempo_total_s`` es lo que tarda en entregar y confirmar todo el mensaje: lo que hace
-    justa la comparación (la eficiencia solo cuenta tramas). Solo promedia las corridas que
-    terminaron; si ninguna terminó vale None. Las corridas con enlace caído cuentan en
-    ``fallos`` y con eficiencia 0, como en ``SerieARQ``.
+    ``tiempo_total_s`` es lo que tarda en entregar y confirmar todo el mensaje (tiempo
+    virtual, ``Estadisticas.tiempo_total_s``): lo que hace justa la comparación, porque la
+    eficiencia solo cuenta tramas. Mismo criterio que ``SerieARQ``: una corrida con el enlace
+    caído cuenta con el tiempo que pasó hasta caerse, eficiencia 0 y entrega 0, y se anota en
+    ``fallos``. Por eso un tiempo bajo con ``entrega`` baja no es "más rápido": es un modo que
+    se rindió antes. ``entrega`` es la fracción de corridas con el mensaje completo y correcto.
     """
 
     modo: str
@@ -244,13 +246,10 @@ class ResumenModo:
     retransmisiones: float
     timeouts: float
     tramas_enviadas: float
-    tiempo_total_s: float | None
-    desviacion_tiempo_s: float | None
+    tiempo_total_s: float
+    desviacion_tiempo_s: float
     fallos: int
-
-
-def _duracion(escenario) -> float:
-    return max((e.t for e in escenario.eventos), default=0.0)
+    entrega: float = 1.0
 
 
 def comparar_modos(mensaje: bytes, config: ConfigRuido, *, modos: tuple[str, ...] = MODOS,
@@ -273,27 +272,30 @@ def comparar_modos(mensaje: bytes, config: ConfigRuido, *, modos: tuple[str, ...
         raise ValueError("corridas debe ser al menos 1")
     resumen: dict[str, ResumenModo] = {}
     for modo in modos:
-        efi, ret, tmo, env, tiempos, caidas = [], [], [], [], [], 0
+        efi, ret, tmo, env, tiempos, entregas, caidas = [], [], [], [], [], [], 0
         for i in range(corridas):
             if cancelado is not None and cancelado():
                 raise InterruptedError("comparación cancelada")
             try:
-                _, stats, esc = simular(
+                recibido, stats, _ = simular(
                     mensaje, modo, metodo, config, _semilla(semilla, 0, i), medio=medio,
                     distancia_m=distancia_m, sentido=sentido, ventana=ventana,
                     tam_fragmento=tam_fragmento, max_reintentos=max_reintentos)
                 efi.append(stats.eficiencia)
-                tiempos.append(_duracion(esc))
+                bien = recibido == mensaje      # en simplex puede llegar incompleto o corrupto
             except ConnectionError as caido:             # EnlaceCaido
                 stats = caido.stats
                 caidas += 1
                 efi.append(0.0)
+                bien = False
+            tiempos.append(stats.tiempo_total_s)         # si cayó: hasta la caída, como el barrido
+            entregas.append(1.0 if bien else 0.0)
             ret.append(stats.retransmisiones)
             tmo.append(stats.timeouts)
             env.append(stats.tramas_enviadas)
         resumen[modo] = ResumenModo(
             modo, corridas, statistics.fmean(efi), statistics.pstdev(efi),
             statistics.fmean(ret), statistics.fmean(tmo), statistics.fmean(env),
-            statistics.fmean(tiempos) if tiempos else None,
-            statistics.pstdev(tiempos) if tiempos else None, caidas)
+            statistics.fmean(tiempos), statistics.pstdev(tiempos), caidas,
+            statistics.fmean(entregas))
     return resumen
