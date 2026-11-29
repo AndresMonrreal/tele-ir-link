@@ -331,6 +331,7 @@ class PestanaEnlace(PaginaDesplazable):
         tm = E.tiempos(esc)
         sc = self.escala
         self._rotulos: list[tuple[float, float]] = []  # tramos de x ya ocupados por un rótulo
+        self._rotulos_ocultos = 0                     # rótulos omitidos por falta de sitio
         cur_us = sc.marcas(self.cursor)               # en marcas de la rejilla
         off = E.desplazamiento(cur_us)
         xc = E.x_de_t(cur_us, off)
@@ -389,6 +390,10 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_line(xa, 36, xa, 30, xb, 30, xb, 36, fill=theme.TINTA, width=1.5)
             cv.create_text((xa + xb) / 2, 18, fill=theme.TINTA, font=self.f.cuerpo_medio,
                            text=E.frase_reenvio([g.seq for g in grupo]))
+
+        if self._rotulos_ocultos:
+            cv.create_text(1108, 258, anchor="e", fill=theme.TINTA2, font=self.f.etiqueta,
+                           text="Hay etiquetas ocultas por falta de espacio; están en la bitácora")
 
         # lo que se salió por la izquierda no debe pisar las etiquetas A y B
         cv.create_rectangle(0, 0, E.X_BASE - 4, 270, fill=theme.PAPEL, outline="")
@@ -497,6 +502,7 @@ class PestanaEnlace(PaginaDesplazable):
         x0 = x - ancho if ancla == "e" else x - ancho / 2
         tramo = (x0 - 3, x0 + ancho + 3)
         if any(tramo[0] < b and a < tramo[1] for a, b in self._rotulos):
+            self._rotulos_ocultos += 1
             return False
         self._rotulos.append(tramo)
         return True
