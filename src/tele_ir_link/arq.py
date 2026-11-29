@@ -21,6 +21,19 @@ Hay dos formas de correrlo:
 - ``simular``: en tiempo virtual (sin esperas ni hilos) y con semilla. Devuelve además de
   las ``Estadisticas`` un ``eventos.Escenario`` con todo lo que pasó (datos, respuestas y
   temporizadores) para que la interfaz lo dibuje. Los tiempos salen de ``canal.Medio``.
+
+Detalles de ``simular`` que conviene saber al leer un Escenario:
+
+- Retroceda N: un NAK puede mover la base. Un NAK de la trama k quiere decir que B ya tiene
+  todas las anteriores (solo acepta en orden), así que A da por confirmadas las que van
+  antes de k y la base pasa a k aunque no haya llegado ningún ACK. Después reenvía desde k.
+  (Solo en ``simular``: en la versión en tiempo real el NAK no mueve la base.)
+- ``EnlaceCaido``: la caída se declara cuando una trama supera ``max_reintentos``. Casi
+  siempre pasa en un temporizador vencido, y ese último TEMPORIZADOR del escenario dice
+  «A reenvía...» pero ya no hay reenvío: el emisor se rinde justo ahí. Después solo se
+  registran las llegadas de lo que ya iba por el cable. Si la caída la provoca un NAK
+  (retroceda N, rechazo selectivo), el escenario no trae ese temporizador y termina en
+  la llegada de lo que ya estaba en camino.
 """
 
 from __future__ import annotations
@@ -66,10 +79,23 @@ _PAUSA_SONDEO = 0.0005
 class Estadisticas:
     tramas_enviadas: int = 0       # todas las tramas de DATOS que salieron (con repeticiones)
     retransmisiones: int = 0       # cuántas de esas fueron repeticiones
-    errores_detectados: int = 0    # tramas dañadas (CHECK falla) vistas por el receptor y por el emisor
-    errores_corregidos: int = 0    # tramas distintas que necesitaron reenvío y al final se entregaron
+    errores_detectados: int = 0    # tramas de DATOS dañadas (CHECK falla) vistas por el receptor
+    errores_corregidos: int = 0    # tramas dañadas o perdidas que al final se entregaron bien
     timeouts: int = 0              # veces que se agotó el temporizador
     tramas_utiles: int = 0         # tramas necesarias sin errores (fragmentos + FIN)
+    respuestas_danadas: int = 0    # ACK/NAK dañados (CHECK falla) vistos por el emisor
+    tiempo_total_s: float = 0.0    # simular: tiempo virtual hasta terminar (o hasta caerse)
+
+    # ``errores_detectados`` y ``respuestas_danadas`` van separados a propósito: las tramas de
+    # DATOS y las respuestas (ACK/NAK) son cosas distintas y sumarlas confunde las gráficas.
+    #
+    # ``errores_corregidos`` cuenta tramas (no copias): una trama cuenta si alguna de sus
+    # copias llegó dañada (y se detectó) o se perdió mientras B aún no la tenía, y al final
+    # B la entregó con el contenido correcto. No cuentan los reenvíos de tramas sanas (los
+    # de retroceda N tras un fallo, o el de un ACK perdido), ni las tramas dañadas que el
+    # CHECK no detectó (se entregan mal), ni nada en simplex (no hay reenvío).
+    # En ``simular`` es exacto. En tiempo real el emisor no ve qué pasó con cada copia, así
+    # que ahí es una cota superior: las tramas distintas que se reenviaron.
 
     @property
     def eficiencia(self) -> float:
@@ -184,7 +210,7 @@ class _Emisor:
             if estado == "nada":
                 return "timeout"
             if estado == "danada":
-                self.stats.errores_detectados += 1
+                self.stats.respuestas_danadas += 1
                 continue
             if t.seq != idx % 256:
                 continue  # confirmación vieja o repetida
@@ -204,7 +230,7 @@ class _Emisor:
                 siguiente += 1
             estado, t = _leer(self.canal, self.metodo, max(0.0, limite - time.monotonic()))
             if estado == "danada":
-                self.stats.errores_detectados += 1
+                self.stats.respuestas_danadas += 1
                 continue
             if estado == "ok":
                 k = _resolver(t.seq, base, siguiente)
@@ -250,7 +276,7 @@ class _Emisor:
             proximo = min(limites[k] for k in range(base, siguiente) if k not in confirmadas)
             estado, t = _leer(self.canal, self.metodo, max(0.0, proximo - time.monotonic()))
             if estado == "danada":
-                self.stats.errores_detectados += 1
+                self.stats.respuestas_danadas += 1
             elif estado == "ok":
                 k = _resolver(t.seq, base, siguiente)
                 if k is not None and k not in confirmadas:
@@ -371,7 +397,7 @@ def recibir_mensaje(canal: Canal, modo: str, metodo: str, *,
     """Recibe un mensaje completo mandado con ``enviar_mensaje`` y devuelve sus bytes.
 
     ``ventana`` y ``timeout`` deben coincidir con los del emisor. Si se pasa ``stats``,
-    se le suman las tramas dañadas que detectó el receptor. Lanza TimeoutError si el
+    se le suman las tramas de DATOS dañadas que detectó el receptor. Lanza TimeoutError si el
     emisor deja de mandar tramas.
 
     Al recibir el FIN, el receptor sigue confirmando repeticiones hasta
@@ -420,7 +446,7 @@ def transmitir_simulado(mensaje: bytes, modo: str, metodo: str,
     hilo.join()
     if "error" in resultado:
         raise resultado["error"]  # type: ignore[misc]
-    stats.errores_detectados += stats_rx.errores_detectados
+    stats.errores_detectados += stats_rx.errores_detectados   # DATOS dañadas, vistas por B
     return resultado["datos"], stats  # type: ignore[return-value]
 
 
@@ -515,6 +541,9 @@ class _Simulador:
         self.eventos: list[Evento] = []
         self.stats = Estadisticas(tramas_utiles=self.total)
         self.error: str | None = None
+        self.t = 0.0                                     # instante del evento en curso
+        self.t_fin = 0.0                                 # cuándo terminó (o se cayó) el envío
+        self.afectadas: set[int] = set()                 # tramas con una copia dañada o perdida
 
         # emisor (A)
         self.activo = self.total > 0
@@ -561,6 +590,7 @@ class _Simulador:
     def _fallar(self, motivo: str) -> None:
         self.error = motivo
         self.activo = False
+        self.t_fin = self.t
 
     @property
     def _nombre(self) -> str:
@@ -580,9 +610,18 @@ class _Simulador:
                 self._atender(t, tipo, datos)
             self._bombear(t)
         if self.activo and not self.simplex and self.error is None:
+            self.t_fin = self.t
             self._fallar("El enlace dejó de responder")
-        self.stats.errores_corregidos = len(self.reenviadas)
+        self.stats.errores_corregidos = self._contar_corregidas()
+        self.stats.tiempo_total_s = self.t_fin
         return b"".join(self.partes)
+
+    def _contar_corregidas(self) -> int:
+        """Tramas con una copia dañada o perdida que B terminó entregando bien."""
+        if self.simplex:
+            return 0          # sin retorno no hay reenvío: nada se corrige
+        return sum(1 for k in self.afectadas
+                   if k < len(self.partes) and self.partes[k] == self.frag[k])
 
     def escenario(self) -> Escenario:
         self.eventos.sort(key=lambda e: e.t)
@@ -590,6 +629,7 @@ class _Simulador:
                          self.W, self.medio_clave, self.distancia_m, es_demo=False)
 
     def _atender(self, t: float, tipo: int, datos: tuple) -> None:
+        self.t = t
         if tipo == _LLEGA_DATOS:
             self._datos_llegan(t, *datos)
         elif tipo == _LLEGA_RESPUESTA:
@@ -675,8 +715,19 @@ class _Simulador:
 
     # ------------------------------------------------------------ receptor (lado B)
 
+    def _pendiente(self, k: int) -> bool:
+        """¿B todavía no tiene la trama k? (solo entonces un daño o pérdida hay que corregirlo)"""
+        if self.selectivo:
+            return k >= self.rbase and k not in self.guardadas
+        return k >= self.esperada
+
     def _datos_llegan(self, t: float, k: int, s: float, enviada: bytes,
                       recibida: bytes | None, reenvio: bool) -> None:
+        if self.simplex:
+            self.t_fin = t                  # sin ACK, termina cuando llega (o se pierde) la última
+        elif recibida is None or leer_trama(recibida, self.metodo) is None:
+            if self._pendiente(k):
+                self.afectadas.add(k)
         if recibida is None:
             sin = "; sin retorno, no se recupera" if self.simplex else ""
             self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, Estado.PERDIDA,
@@ -780,7 +831,7 @@ class _Simulador:
         if recibida is None:
             estado, desc = Estado.PERDIDA, f"{nombre} perdido en el canal"
         elif leida is None:
-            self.stats.errores_detectados += 1
+            self.stats.respuestas_danadas += 1
             estado, desc = Estado.DANADA, f"{nombre} dañado, {self._nombre} incorrecto: A lo descarta"
         elif recibida != enviada:
             estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} no lo detectó"
@@ -813,6 +864,7 @@ class _Simulador:
             self._avanzar(t, k + 1)
         if self.base >= self.total:
             self.activo = False
+            self.t_fin = t
             self.gen += 1                            # cancela el temporizador
 
     def _avanzar(self, t: float, nueva_base: int) -> None:
@@ -836,7 +888,8 @@ class _Simulador:
                 return
             self._pedir_reenvio(k)
             return
-        # B espera la k: todo lo anterior ya llegó
+        # Retroceda N / pare y espere. B espera la k, así que todo lo anterior ya llegó: el NAK
+        # equivale a un ACK acumulativo hasta k-1 y puede mover la base hasta k.
         self._avanzar(t, k)
         if k != self.base or self._nak_viejo(t, k):
             return
@@ -872,6 +925,8 @@ class _Simulador:
             return
         k = self.base
         self.stats.timeouts += 1
+        # Ojo: si este vencimiento agota los reintentos, el evento de abajo dice «A reenvía»
+        # pero _fallar corta antes de reenviar nada: es el último temporizador de un EnlaceCaido.
         accion = (f"A reenvía la {k}" if self.W == 1
                   else f"A reenvía desde la {k} (retroceda N)")
         self._registrar(t, t, Direccion.A_B, TipoEvento.TEMPORIZADOR, k, Estado.OK,

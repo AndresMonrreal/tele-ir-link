@@ -6,7 +6,7 @@ import pytest
 
 from tele_ir_link import experimentos as X
 from tele_ir_link.arq import MODOS
-from tele_ir_link.canal import MEDIOS
+from tele_ir_link.canal import MEDIOS, Sentido
 
 RAPIDO = dict(corridas=3, mensaje=bytes(range(200)), semilla=7)
 
@@ -120,3 +120,71 @@ def test_parametros_invalidos():
         X.barrido_ruido("prob_perdida", [0.1])
     with pytest.raises(ValueError):
         X.ruido_blanco([0.0], corridas=0)
+
+
+def test_entradas_invalidas_lanzan_value_error():
+    malas = [dict(valores=[]), dict(valores=[1.5]), dict(valores=[-0.1]),
+             dict(valores=[float("nan")]), dict(valores=[0.1], medio="no_existe"),
+             dict(valores=[0.1], modos=()), dict(valores=[0.1], modos=("otro",)),
+             dict(valores=[0.1], metodo="otro"), dict(valores=[0.1], distancia_m=-1.0)]
+    for mala in malas:
+        with pytest.raises(ValueError):
+            X.barrido_ruido("prob_bit", **mala)
+    with pytest.raises(ValueError):
+        X.ruido_impulso([0.2, 1.01])
+
+
+def test_medio_invalido_es_value_error_y_no_key_error():
+    for llamada in (lambda: X.curva_atenuacion("no_existe"),
+                    lambda: X.curva_atenuacion("no_existe", [1.0, 2.0]),
+                    lambda: X.rango_distancias("no_existe")):
+        with pytest.raises(ValueError):
+            llamada()
+
+
+def test_probabilidades_en_los_limites_se_aceptan():
+    r = X.ruido_blanco([0.0, 1.0], modos=("pare_espera",), max_reintentos=2, **RAPIDO)
+    assert r.series["pare_espera"].fallos == [0, 3]
+
+
+# ----------------------------------------------- tiempo, throughput y entrega
+
+def test_la_serie_trae_tiempo_throughput_y_entrega():
+    r = X.ruido_blanco([0.0, 0.002], **RAPIDO)
+    for s in r.series.values():
+        for lista in (s.tiempo_total_s, s.throughput_Bps, s.entrega):
+            assert len(lista) == 2 and all(not math.isnan(x) for x in lista)
+        assert all(t > 0 for t in s.tiempo_total_s)
+        assert s.tiempo_total_s[0] < s.tiempo_total_s[1]       # el ruido alarga el envío
+        assert s.throughput_Bps[0] > s.throughput_Bps[1] > 0
+        assert s.entrega == [1.0, 1.0]                         # CRC: llega completo y correcto
+
+
+def test_pare_y_espera_no_pierde_en_eficiencia_pero_es_el_mas_lento():
+    # sin ruido: misma eficiencia (1.0) y pare y espera tarda varias veces más
+    r = X.ruido_blanco([0.0], medio="fibra_monomodo", **RAPIDO)
+    pe, rn = r.series["pare_espera"], r.series["retroceda_n"]
+    assert pe.eficiencia == rn.eficiencia == [1.0]
+    assert pe.tiempo_total_s[0] > 2 * rn.tiempo_total_s[0]
+    assert pe.throughput_Bps[0] < rn.throughput_Bps[0] / 2
+    # con ruido "gana" a retroceda N en eficiencia (reenvía menos) y sigue siendo más lento
+    r = X.ruido_blanco([0.002], medio="fibra_monomodo", ventana=8, **RAPIDO)
+    pe, rn = r.series["pare_espera"], r.series["retroceda_n"]
+    assert pe.eficiencia[0] > rn.eficiencia[0]
+    assert pe.tiempo_total_s[0] > rn.tiempo_total_s[0]
+    assert pe.throughput_Bps[0] < rn.throughput_Bps[0]
+
+
+def test_simplex_con_ruido_tiene_eficiencia_1_pero_no_entrega():
+    r = X.ruido_blanco([0.0, 0.004], sentido=Sentido.SIMPLEX, **RAPIDO)
+    for s in r.series.values():
+        assert s.eficiencia == [1.0, 1.0]                 # nada se reenvía: parece perfecto
+        assert s.entrega[1] == 0.0                        # y el mensaje llega corrupto
+        assert s.throughput_Bps[1] == 0.0
+
+
+def test_enlace_caido_no_entrega_ni_tiene_throughput():
+    r = X.ruido_blanco([0.5], modos=("pare_espera",), max_reintentos=2, **RAPIDO)
+    s = r.series["pare_espera"]
+    assert s.entrega == [0.0] and s.throughput_Bps == [0.0] and s.tiempo_total_s[0] > 0
+

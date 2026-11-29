@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from tele_ir_link.arq import MODOS, VENTANA, simular
 from tele_ir_link.canal import MEDIOS, ConfigRuido, Medio, Sentido
+from tele_ir_link.tramas import METODOS
 
 # ------------------------------------------------------------------ atenuación
 
@@ -40,6 +41,13 @@ class CurvaAtenuacion:
     distancia_tipica_m: float
 
 
+def _validar_medio(medio: str) -> Medio:
+    """Devuelve el ``Medio`` o lanza ValueError (no KeyError) si la clave no existe."""
+    if medio not in MEDIOS:
+        raise ValueError(f"Medio desconocido: {medio!r}. Opciones: {list(MEDIOS)}")
+    return MEDIOS[medio]
+
+
 def rango_distancias(medio: str, puntos: int = PUNTOS_DEFECTO) -> list[float]:
     """Distancias a graficar para un medio.
 
@@ -47,9 +55,9 @@ def rango_distancias(medio: str, puntos: int = PUNTOS_DEFECTO) -> list[float]:
     décima a diez veces la típica, en escala logarítmica (la pérdida en espacio libre
     es logarítmica).
     """
+    m = _validar_medio(medio)
     if puntos < 2:
         raise ValueError("puntos debe ser al menos 2")
-    m = MEDIOS[medio]
     if m.guiado:
         tope = 2 * m.distancia_tipica_m
         return [tope * i / (puntos - 1) for i in range(puntos)]
@@ -61,7 +69,7 @@ def rango_distancias(medio: str, puntos: int = PUNTOS_DEFECTO) -> list[float]:
 def curva_atenuacion(medio: str, distancias_m: list[float] | None = None,
                      puntos: int = PUNTOS_DEFECTO) -> CurvaAtenuacion:
     """Pérdida (dB), S/N (dB) y BER contra distancia, calculados con ``Medio``."""
-    m: Medio = MEDIOS[medio]
+    m: Medio = _validar_medio(medio)
     d = list(distancias_m) if distancias_m is not None else rango_distancias(medio, puntos)
     return CurvaAtenuacion(
         medio=medio, guiado=m.guiado, distancias_m=d,
@@ -89,8 +97,14 @@ class SerieARQ:
     """Resultados de un modo de ARQ al variar un parámetro de ruido.
 
     Cada lista tiene un elemento por valor de ``valores`` (promedio de las corridas).
-    Una corrida cuyo enlace se cae (se agotan los reintentos) cuenta con eficiencia 0 y se
-    anota en ``fallos``; sus retransmisiones sí se promedian.
+    Una corrida cuyo enlace se cae (se agotan los reintentos) cuenta con eficiencia 0,
+    entrega 0 y throughput 0, y se anota en ``fallos``; sus retransmisiones y su tiempo
+    (hasta que se cayó) sí se promedian.
+
+    ``eficiencia`` solo cuenta tramas, así que no ve el tiempo: pare y espera puede salir
+    con la misma eficiencia que otro modo y ser mucho más lento. Para comparar velocidad
+    están ``tiempo_total_s`` y ``throughput_Bps``; para saber si el mensaje llegó bien,
+    ``entrega`` (en simplex la eficiencia es 1.0 aunque llegue corrupto o incompleto).
     """
 
     modo: str
@@ -103,6 +117,10 @@ class SerieARQ:
     tramas_enviadas: list[float]       # por mensaje
     fallos: list[int]                  # corridas con enlace caído
     corridas: int = 0
+    tiempo_total_s: list[float] = field(default_factory=list)   # s virtuales por mensaje
+    throughput_Bps: list[float] = field(default_factory=list)   # bytes del mensaje por s
+    entrega: list[float] = field(default_factory=list)          # fracción de corridas con el
+    #                                       mensaje completo y correcto (0.0 a 1.0)
 
 
 @dataclass(frozen=True)
@@ -127,29 +145,57 @@ def barrido_ruido(parametro: str, valores: tuple[float, ...] | list[float], *,
     ``parametro`` es "prob_bit" (ruido blanco) o "prob_rafaga" (ruido de impulso). Para cada
     valor se corren ``corridas`` simulaciones con semillas fijas derivadas de ``semilla``.
     El ruido del medio (BER y ráfagas propios) se suma, como en ``canal.py``.
+
+    Lanza ``ValueError`` si ``valores`` o ``modos`` están vacíos, si un valor no es una
+    probabilidad (fuera de 0 a 1), o si el modo, el método o el medio no existen.
     """
     if parametro not in ("prob_bit", "prob_rafaga"):
         raise ValueError("parametro debe ser 'prob_bit' o 'prob_rafaga'")
     if corridas < 1:
         raise ValueError("corridas debe ser al menos 1")
     valores = list(valores)
+    if not valores:
+        raise ValueError("valores no puede estar vacío")
+    for v in valores:
+        if not 0.0 <= v <= 1.0:          # también rechaza NaN
+            raise ValueError(f"{parametro} es una probabilidad: {v!r} no está entre 0 y 1")
+    modos = tuple(modos)
+    if not modos:
+        raise ValueError("modos no puede estar vacío")
+    for modo in modos:
+        if modo not in MODOS:
+            raise ValueError(f"Modo ARQ desconocido: {modo!r}. Opciones: {list(MODOS)}")
+    if metodo not in METODOS:
+        raise ValueError(f"Método desconocido: {metodo!r}. Opciones: {list(METODOS)}")
+    _validar_medio(medio)
+    if distancia_m is not None and distancia_m < 0:
+        raise ValueError("distancia_m no puede ser negativa")
     series: dict[str, SerieARQ] = {}
     for modo in modos:
         efi, desv, ret, tmo, env, fal = [], [], [], [], [], []
+        tie, thr, ent = [], [], []
         for j, valor in enumerate(valores):
             config = ConfigRuido(largo_rafaga=largo_rafaga, **{parametro: valor})
             e_run, r_run, t_run, n_run, caidas = [], [], [], [], 0
+            s_run, g_run, d_run = [], [], []            # tiempo, throughput y entrega
             for i in range(corridas):
                 try:
-                    _, stats, _ = simular(
+                    recibido, stats, _ = simular(
                         mensaje, modo, metodo, config, _semilla(semilla, j, i), medio=medio,
                         distancia_m=distancia_m, sentido=sentido, ventana=ventana,
                         tam_fragmento=tam_fragmento, max_reintentos=max_reintentos)
                     e_run.append(stats.eficiencia)
+                    # llegó completo y correcto (en simplex puede no ser así)
+                    bien = recibido == mensaje
                 except ConnectionError as caido:
                     stats = caido.stats                      # EnlaceCaido
                     caidas += 1
                     e_run.append(0.0)
+                    bien = False
+                s_run.append(stats.tiempo_total_s)
+                d_run.append(1.0 if bien else 0.0)
+                g_run.append(len(mensaje) / stats.tiempo_total_s
+                             if bien and stats.tiempo_total_s > 0 else 0.0)
                 r_run.append(stats.retransmisiones)
                 t_run.append(stats.timeouts)
                 n_run.append(stats.tramas_enviadas)
@@ -159,7 +205,11 @@ def barrido_ruido(parametro: str, valores: tuple[float, ...] | list[float], *,
             tmo.append(statistics.fmean(t_run))
             env.append(statistics.fmean(n_run))
             fal.append(caidas)
-        series[modo] = SerieARQ(modo, parametro, valores, efi, desv, ret, tmo, env, fal, corridas)
+            tie.append(statistics.fmean(s_run))
+            thr.append(statistics.fmean(g_run))
+            ent.append(statistics.fmean(d_run))
+        series[modo] = SerieARQ(modo, parametro, valores, efi, desv, ret, tmo, env, fal, corridas,
+                                tie, thr, ent)
     return BarridoRuido(parametro, series)
 
 
