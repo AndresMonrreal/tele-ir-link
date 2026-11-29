@@ -85,7 +85,7 @@ def test_bytes_control_sale_de_transmision(metodo, n_datos):
     c = cmp.bytes_control(metodo, n_datos)
     assert c.total == tx.bytes_control(metodo, n_datos)
     assert c.total == c.bandera + c.cabecera + c.check          # el desglose suma el total
-    assert c.check == METODOS[metodo].tamano
+    assert c.check == METODOS[metodo].tamano_check(3 + n_datos)
     assert c.bandera == len(bytes([tramas.INICIO]))
     trama = armar_trama(0, TipoTrama.DATOS, bytes(n_datos), metodo)
     assert len(trama) - n_datos == c.total                      # coincide con la trama real

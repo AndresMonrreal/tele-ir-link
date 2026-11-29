@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from tele_ir_link.arq import MODOS, VENTANA, simular
@@ -172,3 +173,77 @@ def ruido_impulso(valores: tuple[float, ...] | list[float] = PROB_RAFAGA_DEFECTO
                   **opciones) -> BarridoRuido:
     """Eficiencia y retransmisiones contra ``prob_rafaga`` (ruido de impulso), por modo."""
     return barrido_ruido("prob_rafaga", valores, **opciones)
+
+
+# ------------------------------------------------------------ los tres modos, mismo enlace
+
+@dataclass(frozen=True)
+class ResumenModo:
+    """Promedio de varias corridas de un modo de ARQ con los mismos parámetros de enlace.
+
+    ``tiempo_total_s`` es lo que tarda en entregar y confirmar todo el mensaje: lo que hace
+    justa la comparación (la eficiencia solo cuenta tramas). Solo promedia las corridas que
+    terminaron; si ninguna terminó vale None. Las corridas con enlace caído cuentan en
+    ``fallos`` y con eficiencia 0, como en ``SerieARQ``.
+    """
+
+    modo: str
+    corridas: int
+    eficiencia: float
+    desviacion_eficiencia: float
+    retransmisiones: float
+    timeouts: float
+    tramas_enviadas: float
+    tiempo_total_s: float | None
+    desviacion_tiempo_s: float | None
+    fallos: int
+
+
+def _duracion(escenario) -> float:
+    return max((e.t for e in escenario.eventos), default=0.0)
+
+
+def comparar_modos(mensaje: bytes, config: ConfigRuido, *, modos: tuple[str, ...] = MODOS,
+                   metodo: str = "crc", corridas: int = CORRIDAS_DEFECTO,
+                   semilla: int = SEMILLA_DEFECTO, medio: str = "par_trenzado_utp",
+                   distancia_m: float | None = None, sentido: Sentido = Sentido.DUPLEX,
+                   ventana: int = VENTANA, tam_fragmento: int = 32,
+                   max_reintentos: int = 30,
+                   cancelado: Callable[[], bool] | None = None) -> dict[str, ResumenModo]:
+    """Corre cada modo ``corridas`` veces con ``config`` y devuelve el promedio por modo.
+
+    Las semillas son las mismas en los tres modos (comparación pareada) y fijas, así que el
+    resultado es siempre el mismo. A diferencia de ``barrido_ruido``, aquí se da un
+    ``ConfigRuido`` completo en vez de variar un solo parámetro.
+
+    ``cancelado`` se consulta antes de cada corrida; si devuelve True se lanza
+    ``InterruptedError`` (para dejar de calcular lo que ya nadie va a ver).
+    """
+    if corridas < 1:
+        raise ValueError("corridas debe ser al menos 1")
+    resumen: dict[str, ResumenModo] = {}
+    for modo in modos:
+        efi, ret, tmo, env, tiempos, caidas = [], [], [], [], [], 0
+        for i in range(corridas):
+            if cancelado is not None and cancelado():
+                raise InterruptedError("comparación cancelada")
+            try:
+                _, stats, esc = simular(
+                    mensaje, modo, metodo, config, _semilla(semilla, 0, i), medio=medio,
+                    distancia_m=distancia_m, sentido=sentido, ventana=ventana,
+                    tam_fragmento=tam_fragmento, max_reintentos=max_reintentos)
+                efi.append(stats.eficiencia)
+                tiempos.append(_duracion(esc))
+            except ConnectionError as caido:             # EnlaceCaido
+                stats = caido.stats
+                caidas += 1
+                efi.append(0.0)
+            ret.append(stats.retransmisiones)
+            tmo.append(stats.timeouts)
+            env.append(stats.tramas_enviadas)
+        resumen[modo] = ResumenModo(
+            modo, corridas, statistics.fmean(efi), statistics.pstdev(efi),
+            statistics.fmean(ret), statistics.fmean(tmo), statistics.fmean(env),
+            statistics.fmean(tiempos) if tiempos else None,
+            statistics.pstdev(tiempos) if tiempos else None, caidas)
+    return resumen

@@ -336,8 +336,10 @@ def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
 
 # --------------------------------------------------------------------- pestaña (Tk), sin reloj real
 
-def test_pestana_enlace_reproduce_pausa_y_salta_entre_eventos(app, reloj, paso, usar_reloj):
+def test_pestana_enlace_reproduce_pausa_y_salta_entre_eventos(app, reloj, paso, usar_reloj,
+                                                             poner_demo):
     pg = app.enlace
+    poner_demo(pg)
     usar_reloj(pg)
     pg.reiniciar()
     pg.rep.cancelar()

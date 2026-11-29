@@ -25,7 +25,7 @@ RAPIDO = {"timeout": 0.03}
 
 @pytest.fixture(autouse=True)
 def metodo_de_prueba(monkeypatch):
-    monkeypatch.setitem(tramas.METODOS, "crc_prueba", Metodo(2, lambda c: binascii.crc_hqx(c, 0)))
+    monkeypatch.setitem(tramas.METODOS, "crc_prueba", Metodo(lambda _n: 2, lambda c: binascii.crc_hqx(c, 0)))
 
 
 @pytest.mark.parametrize("modo", MODOS)

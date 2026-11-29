@@ -26,20 +26,41 @@ class Trama:
 
 @dataclass(frozen = True)
 class Metodo:
-    tamano: int
+    """Cómo se calcula el CHECK y cuántos bytes ocupa.
+
+    tamano_check recibe cuántos bytes tiene el contenido (SEQ, TIPO, LEN y datos)
+    y devuelve cuántos bytes ocupa el CHECK. Así un método puede crecer con los datos.
+    """
+    tamano_check: Callable[[int], int]
     calcular: Callable[[bytes], int]
 
-def _paridad_bloque(contenido: bytes) -> int:
-    return reduce(xor, (deteccion.vrc(b) for b in contenido), 0)
+def _fijo(n_bytes: int ) -> Callable[[int], int]:
+    """CHECK de tamaño fijo, sin importar el largo del contenido."""
+    return lambda _n_contenido: n_bytes
 
-METODOS: dict[str,Metodo] = {
-    "ninguno": Metodo(0, lambda contenido: 0),
-    # TODO: hoy "vrc" es paridad de bloque (1 solo bit para todo el contenido); cambiar a
-    # paridad por byte (deteccion.vrc de cada byte) cuando feat/arq llegue a main, en un PR aparte.
-    "vrc": Metodo(1, _paridad_bloque),
-    "lrc": Metodo(1, lambda contenido: deteccion.lrc(contenido)),
-    "checksum": Metodo(1, lambda contenido: deteccion.checksum(contenido)),
-    "crc": Metodo(2, lambda contenido: deteccion.crc(contenido, POLINOMIO_CRC16)),
+def _bytes_para_bits(n_bits: int) -> int:
+    """Cuántos bytes hacen falta para guardar n_bits."""
+    return (n_bits + 7) // 8
+
+def _vrc_por_byte(contenido: bytes) -> int:
+    """VRC: un bit de paridad por cada byte del contenido.
+
+    Los bits van en orden (el del primer byte queda en el bit más alto) y se
+    rellenan con ceros a la derecha hasta completar el último byte.
+    """
+    valor = 0
+    for byte in contenido:
+        valor = (valor << 1) | deteccion.vrc(byte)
+        relleno = _bytes_para_bits(len(contenido)) * 8 - len(contenido)
+    return valor << relleno
+
+METODOS: dict[str, Metodo] = {
+    "ninguno": Metodo(_fijo(0), lambda contenido: 0),
+    # un bit por byte del contenido: n bytes -> n bits
+    "vrc": Metodo(_bytes_para_bits, _vrc_por_byte),
+    "lrc": Metodo(_fijo(1), lambda contenido: deteccion.lrc(contenido)),
+    "checksum": Metodo(_fijo(1), lambda contenido: deteccion.checksum(contenido)),
+    "crc": Metodo(_fijo(2), lambda contenido: deteccion.crc(contenido, POLINOMIO_CRC16)),
 }
 
 def _obtener_metodo(metodo: str) -> Metodo:
@@ -52,21 +73,23 @@ def armar_trama(seq: int, tipo: TipoTrama, datos: bytes, metodos: str) -> bytes:
     if not 0 <= seq <= 255:
         raise ValueError(f"SEQ debe estar entre 0 y 255, llegó {seq}")
     if len(datos) > MAX_DATOS:
-          raise ValueError(f"Máximo {MAX_DATOS} bytes de datos por trama, llegaron {len(datos)}")
+        raise ValueError(f"Máximo {MAX_DATOS} bytes de datos por trama, llegaron {len(datos)}")
     m = _obtener_metodo(metodos)
     contenido = bytes([seq, tipo, len(datos)]) + datos
-    check = m.calcular(contenido).to_bytes(m.tamano, "big")
+    check = m.calcular(contenido).to_bytes(m.tamano_check(len(contenido)), "big")
     return bytes([INICIO]) + contenido + check
 
 def leer_trama(crudo: bytes, metodo:str) -> Trama | None:
     m = _obtener_metodo(metodo)
 
-    if len(crudo) < TAM_ENCABEZADO + m.tamano or crudo[0] != INICIO:
+    if len(crudo) < TAM_ENCABEZADO or crudo[0] != INICIO:
         return None
 
     largo = crudo[3]
+    n_contenido = TAM_ENCABEZADO - 1 + largo
+    tam_check = m.tamano_check(n_contenido)
 
-    if len(crudo) != TAM_ENCABEZADO + largo + m.tamano:
+    if len(crudo) != TAM_ENCABEZADO + largo + tam_check:
         return None
 
     contenido = crudo[1 : TAM_ENCABEZADO + largo]

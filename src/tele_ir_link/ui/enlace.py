@@ -1,15 +1,25 @@
 """Lógica de la pestaña "Enlace", sin Tkinter: geometría del diagrama y estado en un instante.
 
 Solo lee un ``Escenario`` (eventos.py); no sabe si viene de la demo o del ARQ real.
+
+El diagrama mide el tiempo en "marcas" (una por línea de rejilla). Con UTP a 100 m una marca
+es 1 µs, pero un medio más lento (infrarrojo) o con más retardo (satélite) necesita otra, así
+que ``escala_de`` escoge la marca según el escenario y las funciones de geometría la reciben.
+Sin ella usan 1 µs, que es la escala de la maqueta.
 """
 
 from __future__ import annotations
 
+import bisect
+import math
 from dataclasses import dataclass
 
 from tele_ir_link.canal import MEDIOS
-from tele_ir_link.tramas import TipoTrama, armar_trama
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
+from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
+
+NOMBRES_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
+                 "checksum": "Checksum", "crc": "CRC"}
 
 # --- geometría del diagrama (coordenadas del Canvas de 1112x270)
 X_BASE = 64
@@ -19,16 +29,93 @@ Y_A, Y_B = 60, 180
 Y_REJ = (36, 218)
 EPS = 1e-12
 
+ANCHO_MIN_PX = 5          # una trama muy corta frente a la propagación se dibuja al menos así
+TRAMAS_VISIBLES = 12.5    # la vista abarca unas 12 tramas de largo...
+IDAS_VUELTAS_VISIBLES = 1.5   # ...o 1.5 idas y vueltas, lo que sea mayor
+
 Punto = tuple[float, float]
+
+_PREFIJOS = ((1.0, "s"), (1e-3, "ms"), (1e-6, "µs"), (1e-9, "ns"))
+
+
+@dataclass(frozen=True)
+class Escala:
+    """Qué dura una marca de la rejilla (``unidad_s``) y en qué unidad se rotula."""
+
+    unidad_s: float = 1e-6
+    prefijo_s: float = 1e-6      # 1 µs, 1 ms...: la unidad de los números del eje
+    sufijo: str = "µs"
+
+    @property
+    def por_marca(self) -> int:
+        """Cuántas unidades del rótulo vale una marca (1, 2, 5, 10, 20...)."""
+        return round(self.unidad_s / self.prefijo_s)
+
+    def marcas(self, t_s: float) -> float:
+        """Segundos -> marcas (la unidad en que trabajan x_de_t y desplazamiento)."""
+        return t_s / self.unidad_s
+
+    def en_prefijo(self, t_s: float) -> float:
+        """Segundos -> número que se escribe junto a la unidad (µs, ms...)."""
+        return t_s / self.prefijo_s
+
+    def texto(self, t_s: float) -> str:
+        return f"{self.en_prefijo(t_s):.2f} {self.sufijo}"
+
+
+ESCALA_US = Escala()
+
+
+def escala_para(visible_s: float) -> Escala:
+    """La marca 1-2-5 más chica con la que ``visible_s`` cabe en las ~18 marcas visibles."""
+    objetivo = visible_s / US_VISIBLES
+    if objetivo <= 0:
+        return ESCALA_US
+    for exponente in range(-10, 3):
+        for base in (1, 2, 5):
+            unidad = base * 10.0 ** exponente
+            if unidad >= objetivo * (1 - 1e-6):
+                prefijo, sufijo = next((p, n) for p, n in _PREFIJOS if unidad >= p * (1 - 1e-9))
+                return Escala(unidad, prefijo, sufijo)
+    return Escala(100.0, 1.0, "s")
+
+
+def escala_de(esc: Escenario) -> Escala:
+    """Escala del diagrama de un escenario: unas 12 tramas o 1.5 idas y vueltas."""
+    medio = MEDIOS[esc.medio]
+    largos = [len(e.enviada) for e in esc.eventos if e.enviada is not None]
+    tf = medio.tiempo_transmision_s(max(largos) if largos else
+                                    len(armar_trama(0, TipoTrama.DATOS, b"", esc.deteccion)))
+    tm = tiempos(esc)
+    ida_y_vuelta = tf + 2 * tm.tp + tm.ta
+    return escala_para(max(TRAMAS_VISIBLES * tf, IDAS_VUELTAS_VISIBLES * ida_y_vuelta))
+
+
+# Cámara lenta: segundos reales que dura una marca de la rejilla (la 2.ª es la de la maqueta:
+# 1 µs de enlace en 0.5 s, o sea × 500 000).
+SEG_POR_MARCA = (0.1, 0.5, 1.0, 5.0)
+SEG_POR_MARCA_DEFECTO = 0.5
+MAX_REPRODUCCION_S = 120.0     # un mensaje largo no tarda más: se acelera
+
+
+def rotulos_factor(escala: Escala) -> dict[str, float]:
+    """Rótulo "× N" de cada velocidad -> segundos reales por marca. N depende de la marca."""
+    return {f"× {round(seg / escala.unidad_s):,}".replace(",", " "): seg
+            for seg in SEG_POR_MARCA}
+
+
+def duracion_reproduccion(escala: Escala, t_total_s: float, seg_por_marca: float) -> float:
+    """Segundos de reproducción: marcas del escenario por segundos por marca (con tope)."""
+    return min(max(escala.marcas(t_total_s) * seg_por_marca, 0.5), MAX_REPRODUCCION_S)
 
 
 def x_de_t(t_us: float, desplazamiento_us: float = 0.0) -> float:
-    """x(t) = 64 + 57 * t (t en µs); ``desplazamiento_us`` mueve la vista."""
+    """x(t) = 64 + 57 * t (t en marcas, 1 µs en la maqueta); ``desplazamiento_us`` mueve la vista."""
     return X_BASE + PX_POR_US * (t_us - desplazamiento_us)
 
 
 def desplazamiento(cursor_us: float) -> float:
-    """Si el cursor se sale de los 18 µs visibles, la vista lo sigue."""
+    """Si el cursor se sale de las 18 marcas visibles, la vista lo sigue."""
     return max(0.0, cursor_us - (US_VISIBLES - 1))
 
 
@@ -51,16 +138,22 @@ def duracion_trama(esc: Escenario, ev: Evento) -> float:
     return MEDIOS[esc.medio].tiempo_transmision_s(len(ev.enviada))
 
 
+def duracion_dibujo(esc: Escenario, ev: Evento, escala: Escala = ESCALA_US) -> float:
+    """Tf con el que se dibuja la trama: nunca menos de ``ANCHO_MIN_PX`` de ancho."""
+    return max(duracion_trama(esc, ev), ANCHO_MIN_PX / PX_POR_US * escala.unidad_s)
+
+
 def duracion_total(esc: Escenario) -> float:
     return max((e.t for e in esc.eventos), default=0.0)
 
 
 # --- polígonos
 
-def poligono_datos(ev: Evento, tf: float, tp: float, perdida: bool = False) -> list[Punto]:
+def poligono_datos(ev: Evento, tf: float, tp: float, perdida: bool = False,
+                   escala: Escala = ESCALA_US) -> list[Punto]:
     """(x(s),60) (x(s+Tf),60) (x(s+Tf+Tp),180) (x(s+Tp),180); la perdida llega a media altura."""
-    s = ev.t_salida * 1e6
-    tf, tp = tf * 1e6, tp * 1e6
+    s = escala.marcas(ev.t_salida)
+    tf, tp = escala.marcas(tf), escala.marcas(tp)
     if perdida:
         y = (Y_A + Y_B) / 2
         return [(x_de_t(s), Y_A), (x_de_t(s + tf), Y_A),
@@ -84,9 +177,10 @@ def recortar_poligono(pts: list[Punto], x: float) -> list[Punto]:
     return salida
 
 
-def flecha_respuesta(ev: Evento, ta: float, tp: float) -> tuple[Punto, Punto]:
+def flecha_respuesta(ev: Evento, ta: float, tp: float,
+                     escala: Escala = ESCALA_US) -> tuple[Punto, Punto]:
     """De (x(s+Ta),180) a (x(s+Ta+Tp),60)."""
-    s, ta, tp = ev.t_salida * 1e6, ta * 1e6, tp * 1e6
+    s, ta, tp = escala.marcas(ev.t_salida), escala.marcas(ta), escala.marcas(tp)
     return (x_de_t(s + ta), Y_B), (x_de_t(s + ta + tp), Y_A)
 
 
@@ -122,25 +216,62 @@ def retransmisiones(esc: Escenario) -> set[int]:
 
 
 def confirmadas(esc: Escenario, t: float) -> set[int]:
-    """Fragmentos confirmados por ACK ya recibidos por A (acumulativo en Retroceda N)."""
+    """Fragmentos que A ya sabe confirmados en el instante ``t``.
+
+    Solo cuentan las respuestas que A recibió bien (``Estado.OK``): un ACK perdido o dañado
+    no confirma nada. En Retroceda N el ACK es acumulativo. Un NAK ``k`` también confirma todo
+    lo anterior (B espera la ``k``, así que ya tiene las demás), pero solo si ``k`` cae en la
+    ventana de lo ya enviado: fuera de ella A lo ignora, igual que ``arq``.
+    """
     ok: set[int] = set()
+    envios = sorted((e.t_salida, e.seq) for e in esc.eventos if e.tipo is TipoEvento.DATOS)
+    salidas = [s for s, _ in envios]
+    mayor_hasta: list[int] = []                    # mayor seq enviada hasta cada salida
+    for _, seq in envios:
+        mayor_hasta.append(max(seq, mayor_hasta[-1]) if mayor_hasta else seq)
     for e in esc.eventos:
-        if e.tipo is TipoEvento.ACK and e.t <= t + EPS:
+        if e.estado is not Estado.OK or e.t > t + EPS:
+            continue
+        if e.tipo is TipoEvento.ACK:
             if esc.modo == "retroceda_n":
                 ok.update(range(e.seq + 1))
             else:
                 ok.add(e.seq)
+        elif e.tipo is TipoEvento.NAK and esc.modo != "rechazo_selectivo":
+            base = 0
+            while base in ok:
+                base += 1
+            n = bisect.bisect_right(salidas, e.t + EPS)
+            mayor = mayor_hasta[n - 1] if n else -1
+            if base <= e.seq <= min(mayor, base + esc.ventana - 1):
+                ok.update(range(e.seq))
     return {k for k in ok if k < esc.total}
+
+
+def entregadas(esc: Escenario, t: float) -> set[int]:
+    """Fragmentos que B ya aceptó (DATOS en ``Estado.OK``). En simplex es lo único que se sabe."""
+    return {e.seq for e in esc.eventos
+            if e.tipo is TipoEvento.DATOS and e.estado is Estado.OK and e.t <= t + EPS}
 
 
 def enviados_hasta(esc: Escenario, t: float) -> list[Evento]:
     return [e for e in esc.eventos if e.tipo is TipoEvento.DATOS and e.t_salida <= t + EPS]
 
 
-def estados_fragmentos(esc: Escenario, t: float) -> list[str]:
-    """'confirmada' | 'en vuelo' | 'sin enviar' para cada fragmento."""
-    conf = confirmadas(esc, t)
+def estados_fragmentos(esc: Escenario, t: float, simplex: bool = False) -> list[str]:
+    """'confirmada' | 'en vuelo' | 'sin enviar' para cada fragmento.
+
+    En simplex nadie confirma: 'entregada' (B la aceptó), 'perdida' (llegó dañada, perdida o
+    descartada y no hay otra copia que llegue) o 'en vuelo'.
+    """
     enviados = {e.seq for e in enviados_hasta(esc, t)}
+    if simplex:
+        buenas = entregadas(esc, t)
+        llegadas = {e.seq for e in esc.eventos
+                    if e.tipo is TipoEvento.DATOS and e.t <= t + EPS}
+        return ["entregada" if k in buenas else "perdida" if k in llegadas
+                else "en vuelo" if k in enviados else "sin enviar" for k in range(esc.total)]
+    conf = confirmadas(esc, t)
     return ["confirmada" if k in conf else "en vuelo" if k in enviados else "sin enviar"
             for k in range(esc.total)]
 
@@ -150,6 +281,12 @@ def ventana_emisor(esc: Escenario, t: float) -> tuple[int, int]:
     conf = confirmadas(esc, t)
     base = next((k for k in range(esc.total) if k not in conf), esc.total)
     return base, min(base + esc.ventana, esc.total) - 1
+
+
+def recibido_simplex(esc: Escenario, t: float) -> tuple[int, int]:
+    """(tramas, bytes) que B aceptó hasta ``t`` en un enlace simplex (no hay orden que esperar)."""
+    buenas = entregadas(esc, t)
+    return len(buenas), sum(len(esc.fragmentos[k]) for k in buenas)
 
 
 def bytes_en_b(esc: Escenario, t: float) -> tuple[int, int | None]:
@@ -166,33 +303,49 @@ def bytes_en_b(esc: Escenario, t: float) -> tuple[int, int | None]:
 @dataclass(frozen=True)
 class Cifras:
     enviadas: int
-    utiles: int            # fragmentos confirmados
+    utiles: int            # fragmentos confirmados (en simplex: entregados a B)
     total: int
     retrans: int
     danadas: int
     perdidas: int
+    no_detectadas: int = 0     # dañadas cuyo CHECK dio bien: B las aceptó
 
     @property
     def eficiencia(self) -> float:
         return self.utiles / self.enviadas if self.enviadas else 0.0
 
 
-def cifras(esc: Escenario, t: float) -> Cifras:
+def danada_sin_detectar(esc: Escenario, ev: Evento) -> bool:
+    """Una trama de DATOS dañada que pasó la verificación (``tramas.leer_trama`` la acepta).
+
+    Con un método débil (VRC, o ninguno) el ruido puede dejar un CHECK que sigue cuadrando.
+    Los ACK y NAK no traen sus bytes en el evento: su descripción ya dice si se detectó.
+    """
+    return (ev.tipo is TipoEvento.DATOS and ev.estado is Estado.DANADA
+            and ev.recibida is not None and leer_trama(ev.recibida, esc.deteccion) is not None)
+
+
+def cifras(esc: Escenario, t: float, simplex: bool = False) -> Cifras:
     rep = retransmisiones(esc)
     ocurridos = [e for e in esc.eventos if e.t <= t + EPS]
     enviados = [i for i, e in enumerate(esc.eventos)
                 if e.tipo is TipoEvento.DATOS and e.t_salida <= t + EPS]
+    utiles = len(entregadas(esc, t)) if simplex else len(confirmadas(esc, t))
     return Cifras(
-        enviadas=len(enviados), utiles=len(confirmadas(esc, t)), total=esc.total,
+        enviadas=len(enviados), utiles=utiles, total=esc.total,
         retrans=sum(1 for i in enviados if i in rep),
         danadas=sum(1 for e in ocurridos if e.estado is Estado.DANADA),
-        perdidas=sum(1 for e in ocurridos if e.estado is Estado.PERDIDA))
+        perdidas=sum(1 for e in ocurridos if e.estado is Estado.PERDIDA),
+        no_detectadas=sum(1 for e in ocurridos if danada_sin_detectar(esc, e)))
 
 
 def texto_errores(c: Cifras) -> str:
     partes = []
     if c.danadas:
-        partes.append(f"{c.danadas} dañada{'s' if c.danadas != 1 else ''}")
+        texto = f"{c.danadas} dañada{'s' if c.danadas != 1 else ''}"
+        if c.no_detectadas:
+            texto += f" ({c.no_detectadas} sin detectar)"
+        partes.append(texto)
     if c.perdidas:
         partes.append(f"{c.perdidas} perdida{'s' if c.perdidas != 1 else ''}")
     return "Errores: " + (" y ".join(partes) if partes else "ninguno")
@@ -222,16 +375,25 @@ def texto_evento(esc: Escenario, k: int) -> str:
         return (f"Vence el temporizador de la trama {e.seq}."
                 + (f" {e.descripcion}." if e.descripcion else ""))
     nombre = e.tipo.value if e.tipo is not TipoEvento.DATOS else "Trama"
-    if e.estado is Estado.PERDIDA:
-        return f"{nombre} {e.seq} no llega a B. {e.descripcion}."
     destino = "B" if e.direccion.name == "A_B" else "A"
+    if e.estado is Estado.PERDIDA:
+        return f"{nombre} {e.seq} no llega a {destino}. {e.descripcion}."
     return f"{nombre} {e.seq} llega a {destino}. {e.descripcion}."
 
 
 def etiqueta_anotacion(esc: Escenario, e: Evento, deteccion_nombre: str) -> str | None:
-    """Texto bajo la línea B para una trama de DATOS con problemas."""
-    return {Estado.DANADA: f"{deteccion_nombre} no coincide", Estado.PERDIDA: "perdida",
-            Estado.DESCARTADA: "descartada"}.get(e.estado)
+    """Texto bajo la línea B para una trama de DATOS con problemas.
+
+    Una trama dañada puede haber pasado la verificación: entonces no se dice que el CHECK "no
+    coincide", porque coincidió.
+    """
+    if e.estado is Estado.DANADA:
+        if danada_sin_detectar(esc, e):
+            return f"dañada, {deteccion_nombre} no la detectó"
+        if esc.deteccion == "ninguno":
+            return "formato inválido"
+        return f"{deteccion_nombre} no coincide"
+    return {Estado.PERDIDA: "perdida", Estado.DESCARTADA: "descartada"}.get(e.estado)
 
 
 def texto_retroceso(esc: Escenario, seq: int) -> str:
@@ -256,6 +418,18 @@ def evento_para_senal(esc: Escenario, k: int) -> int | None:
         return None
     dañados = [i for i in candidatos if esc.eventos[i].estado is Estado.DANADA]
     return dañados[0] if dañados else candidatos[-1]
+
+
+def indice_senal_inicial(esc: Escenario) -> int | None:
+    """Envío de DATOS que "Señal y errores" muestra al abrirse: el primero dañado.
+
+    Si ninguno llegó dañado, el primero que llegó (con bytes enviados y recibidos); None si no
+    hay ninguno (mensaje vacío o todo perdido).
+    """
+    llegadas = [i for i, e in enumerate(esc.eventos)
+                if e.tipo is TipoEvento.DATOS and e.recibida is not None]
+    danadas = [i for i in llegadas if esc.eventos[i].estado is Estado.DANADA]
+    return (danadas or llegadas or [None])[0]
 
 
 def escena_de_evento(esc: Escenario, i: int):
