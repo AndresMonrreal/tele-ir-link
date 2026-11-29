@@ -8,8 +8,26 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from tele_ir_link.arq import NIVELES_RUIDO
 from tele_ir_link.canal import MEDIOS, ConfigRuido, Medio, Sentido
-from tele_ir_link.tramas import TAM_ENCABEZADO, METODOS
+from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
+
+NOMBRES_ARQ: dict[str, str] = {
+    "pare_espera": "Pare y espere",
+    "retroceda_n": "Retroceda N",
+    "rechazo_selectivo": "Rechazo selectivo",
+}
+NOMBRES_DETECCION: dict[str, str] = {
+    "ninguno": "Ninguna", "vrc": "VRC", "lrc": "LRC", "checksum": "Checksum", "crc": "CRC-16",
+}
+RUIDO_DEFECTO = "medio"
+ARQ_DEFECTO = "retroceda_n"
+DETECCION_DEFECTO = "crc"
+VENTANA_DEFECTO = 4
+FRAGMENTO_DEFECTO = 12
+MAX_MENSAJE_BYTES = 2048      # tope del mensaje (2 KB): la simulación y los diagramas siguen ágiles
+MENSAJE_DEFECTO = ("Hola desde el simulador de enlace de datos de TELE U2, "
+                   "este es un mensaje de prueba final.")
 
 NOMBRES_SENTIDO = {
     Sentido.SIMPLEX: "Simplex",
@@ -32,6 +50,7 @@ class Parametros:
     ventana: int
     fragmento: int
     mensaje: str
+    mensaje_recortado: bool = False     # el texto escrito pasaba de MAX_MENSAJE_BYTES
 
 
 @dataclass(frozen=True)
@@ -44,9 +63,20 @@ class Calculado:
     a: float  # propagación / transmisión
 
 
+def limitar_mensaje(texto: str) -> tuple[str, bool]:
+    """Recorta ``texto`` a ``MAX_MENSAJE_BYTES`` bytes de UTF-8 (sin partir un carácter).
+
+    Devuelve (texto, True si hubo que recortar).
+    """
+    crudo = texto.encode("utf-8")
+    if len(crudo) <= MAX_MENSAJE_BYTES:
+        return texto, False
+    return crudo[:MAX_MENSAJE_BYTES].decode("utf-8", errors="ignore"), True
+
+
 def tamano_trama(fragmento: int, deteccion: str) -> int:
-    """Bytes de una trama de datos: 7E, SEQ, TIPO, LEN, datos y CHECK."""
-    return TAM_ENCABEZADO + fragmento + METODOS[deteccion].tamano
+    """Bytes de una trama de datos: 7E, SEQ, TIPO, LEN, datos y CHECK (medida con armar_trama)."""
+    return len(armar_trama(0, TipoTrama.DATOS, bytes(fragmento), deteccion))
 
 
 def numero_tramas(n_bytes: int, fragmento: int) -> int:
@@ -78,7 +108,14 @@ def limites_distancia(medio: Medio) -> tuple[float, float]:
 
 
 def distancia_desde_slider(posicion: float, medio: Medio) -> float:
+    """Distancia de una posición del deslizador (pasos enteros, escala logarítmica).
+
+    En la posición de la distancia típica devuelve exactamente la típica: sin esto el
+    deslizador, al ser de pasos enteros, quedaría en un valor cercano pero distinto.
+    """
     lo, hi = limites_distancia(medio)
+    if round(posicion) == round(slider_desde_distancia(medio.distancia_tipica_m, medio)):
+        return medio.distancia_tipica_m
     return lo * (hi / lo) ** (posicion / PASOS_SLIDER)
 
 
@@ -96,6 +133,8 @@ def _cifras(valor: float, dec: int = 3) -> str:
 
 
 def formato_distancia(m: float) -> str:
+    if m >= 100_000:                     # 100 km o más: entero con espacios, "71 572 km"
+        return f"{round(m / 1000):,}".replace(",", " ") + " km"
     if m >= 1000:
         return f"{_cifras(m / 1000)} km"
     if m >= 1:

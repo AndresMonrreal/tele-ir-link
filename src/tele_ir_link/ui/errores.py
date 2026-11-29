@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tele_ir_link import deteccion, hamming
-from tele_ir_link.tramas import METODOS
+from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
 
 ORDEN = ("vrc", "lrc", "crc", "checksum")
 NOMBRES = {"vrc": "VRC", "lrc": "LRC", "crc": "CRC-16", "checksum": "Checksum"}
@@ -23,9 +23,21 @@ class FilaMetodo:
     en_uso: bool
 
 
-def contenido(trama: bytes, metodo: str) -> bytes:
-    """Lo que cubre el CHECK: SEQ, TIPO, LEN y datos (sin la bandera ni el CHECK)."""
-    return trama[1:len(trama) - METODOS[metodo].tamano]
+def tam_check(enviada: bytes, metodo: str) -> int:
+    """Bytes del CHECK de una trama bien formada (la enviada): puede crecer con los datos.
+
+    Se calcula con el LEN de la trama que salió de A; en la recibida ese byte pudo cambiar.
+    """
+    return METODOS[metodo].tamano_check(TAM_ENCABEZADO - 1 + enviada[3])
+
+
+def contenido(trama: bytes, metodo: str, tam: int | None = None) -> bytes:
+    """Lo que cubre el CHECK: SEQ, TIPO, LEN y datos (sin la bandera ni el CHECK).
+
+    ``tam`` es el largo del CHECK; para una trama recibida se pasa el de la enviada.
+    """
+    tam = tam_check(trama, metodo) if tam is None else tam
+    return trama[1:len(trama) - tam]
 
 
 def _lista(items: list[str]) -> str:
@@ -34,8 +46,8 @@ def _lista(items: list[str]) -> str:
     return ", ".join(items[:-1]) + " y " + items[-1]
 
 
-def _hex(valor: int, clave: str) -> str:
-    return f"{valor:0{2 * METODOS[clave].tamano or 2}X}"
+def _hex(valor: int, clave: str, n_contenido: int) -> str:
+    return f"{valor:0{2 * METODOS[clave].tamano_check(n_contenido) or 2}X}"
 
 
 def _vrc(env: bytes, rec: bytes) -> tuple[bool, str]:
@@ -56,9 +68,10 @@ def _vrc(env: bytes, rec: bytes) -> tuple[bool, str]:
 
 def evaluar_metodos(enviada: bytes, recibida: bytes, en_uso: str) -> list[FilaMetodo]:
     """Una fila por método (VRC, LRC, CRC, Checksum) con lo que pasa en esta trama."""
-    cont_env = contenido(enviada, en_uso)
-    cont_rec = contenido(recibida, en_uso)
-    tam = METODOS[en_uso].tamano
+    tam = tam_check(enviada, en_uso)
+    cont_env = contenido(enviada, en_uso, tam)
+    cont_rec = contenido(recibida, en_uso, tam)
+    n = len(cont_env)
     campo_rx = int.from_bytes(recibida[len(recibida) - tam:], "big") if tam else None
     filas = []
     for clave in ORDEN:
@@ -77,9 +90,9 @@ def evaluar_metodos(enviada: bytes, recibida: bytes, en_uso: str) -> list[FilaMe
         else:
             detecta = distinto
             if usado:
-                texto = f"Llegó {_hex(esperado, clave)} y B calcula {_hex(calcula, clave)}."
+                texto = f"Llegó {_hex(esperado, clave, n)} y B calcula {_hex(calcula, clave, n)}."
             else:
-                texto = f"A calcula {_hex(esperado, clave)} y B calcula {_hex(calcula, clave)}."
+                texto = f"A calcula {_hex(esperado, clave, n)} y B calcula {_hex(calcula, clave, n)}."
         if usado:
             texto = "En uso. " + texto
         filas.append(FilaMetodo(clave, NOMBRES[clave], detecta, texto, usado))

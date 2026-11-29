@@ -16,6 +16,12 @@ trama cuyo temporizador venció, ``direccion`` es A_B, ``t == t_salida`` (el ins
 vence), no lleva bytes y su ``estado`` es OK porque no describe el destino de una trama.
 El reenvío que provoca es un evento de DATOS aparte, con ``t_salida`` >= ``t`` del
 temporizador. En Retroceda N basta un temporizador, el de la trama base.
+
+Escenario parcial (enlace caído): si el ARQ se rinde por exceso de reintentos
+(``arq.EnlaceCaido``), el escenario que trae la excepción llega hasta ese momento. Ahí el
+último temporizador puede no tener reenvío: la regla anterior no se cumple para ese
+evento, porque A ya no volvió a transmitir. El escenario no marca que el enlace cayó; quien lo
+use debe atrapar la excepción y avisar con su ``str()`` (el motivo).
 """
 
 from __future__ import annotations

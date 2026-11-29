@@ -8,7 +8,7 @@ from typing import Callable
 
 from tele_ir_link.canal import MEDIOS, Sentido
 from tele_ir_link.tramas import METODOS
-from tele_ir_link.ui import demo, theme
+from tele_ir_link.ui import theme
 from tele_ir_link.ui import parametros as P
 
 MARGEN = 24
@@ -25,11 +25,11 @@ class Columna(tk.Frame):
         self._construyendo = True
 
         self.v_medio = tk.StringVar(value=next(iter(MEDIOS.values())).nombre)
-        self.v_ruido = tk.StringVar(value=demo.RUIDO_DEFECTO.capitalize())
-        self.v_deteccion = tk.StringVar(value=demo.NOMBRES_DETECCION[demo.DETECCION_DEFECTO])
-        self.v_arq = tk.StringVar(value=demo.NOMBRES_ARQ[demo.ARQ_DEFECTO])
-        self.v_ventana = tk.StringVar(value=str(demo.VENTANA_DEFECTO))
-        self.v_fragmento = tk.StringVar(value=str(demo.FRAGMENTO_DEFECTO))
+        self.v_ruido = tk.StringVar(value=P.RUIDO_DEFECTO.capitalize())
+        self.v_deteccion = tk.StringVar(value=P.NOMBRES_DETECCION[P.DETECCION_DEFECTO])
+        self.v_arq = tk.StringVar(value=P.NOMBRES_ARQ[P.ARQ_DEFECTO])
+        self.v_ventana = tk.StringVar(value=str(P.VENTANA_DEFECTO))
+        self.v_fragmento = tk.StringVar(value=str(P.FRAGMENTO_DEFECTO))
         self.sentido = Sentido.DUPLEX
         self.v_distancia = tk.StringVar()
         self.v_calc: dict[str, tk.StringVar] = {
@@ -90,7 +90,7 @@ class Columna(tk.Frame):
         self._pintar_sentido()
 
         self._fila_combo(c, "Ruido extra", self.v_ruido,
-                         [n.capitalize() for n in demo.NIVELES_RUIDO], self._emitir,
+                         [n.capitalize() for n in P.NIVELES_RUIDO], self._emitir,
                          pady=(14, 0))
 
         caja = tk.Frame(c, bg=theme.PAPEL, highlightthickness=1,
@@ -111,8 +111,8 @@ class Columna(tk.Frame):
 
         self._titulo(c, "Protocolo", pady=(20, 8))
         self._fila_combo(c, "Detección", self.v_deteccion,
-                         [demo.NOMBRES_DETECCION[k] for k in METODOS], self._emitir)
-        self._fila_combo(c, "ARQ", self.v_arq, list(demo.NOMBRES_ARQ.values()), self._emitir)
+                         [P.NOMBRES_DETECCION[k] for k in METODOS], self._emitir)
+        self._fila_combo(c, "ARQ", self.v_arq, list(P.NOMBRES_ARQ.values()), self._emitir)
         self._fila_spin(c, "Ventana", self.v_ventana, "")
         self._fila_spin(c, "Fragmento", self.v_fragmento, "bytes")
 
@@ -127,10 +127,15 @@ class Columna(tk.Frame):
                              highlightthickness=1, highlightbackground=theme.REGLA,
                              highlightcolor=theme.TINTA2, padx=10, pady=8,
                              insertbackground=theme.TINTA)
-        self.texto.insert("1.0", demo.MENSAJE_DEMO)
+        self.texto.insert("1.0", P.MENSAJE_DEFECTO)
         self.texto.edit_modified(False)
         self.texto.pack(fill="x", padx=MARGEN, pady=(0, 16))
         self.texto.bind("<<Modified>>", self._al_editar_texto)
+        # aviso del tope; solo se ve cuando el texto pasa de 2 KB
+        self.v_tope = tk.StringVar()
+        self.aviso_tope = tk.Label(c, textvariable=self.v_tope, font=self.f.etiqueta,
+                                   fg=theme.PAPEL, bg=theme.ERROR, justify="left", padx=8,
+                                   pady=4, wraplength=theme.ANCHO_COLUMNA - 2 * MARGEN - 16)
 
     def _titulo(self, c: tk.Misc, texto: str, pady: tuple[int, int]) -> None:
         tk.Label(c, text=texto, font=self.f.titulo, fg=theme.TINTA, bg=theme.PANEL,
@@ -213,16 +218,17 @@ class Columna(tk.Frame):
     def parametros(self) -> P.Parametros:
         clave = self._clave_medio()
         ruido = self.v_ruido.get().lower()
+        mensaje, recortado = P.limitar_mensaje(self.texto.get("1.0", "end-1c"))
         return P.Parametros(
             medio=clave,
             distancia_m=P.distancia_desde_slider(self.slider.get(), MEDIOS[clave]),
-            sentido=self.sentido, ruido=ruido, config_ruido=demo.NIVELES_RUIDO[ruido],
-            deteccion=next(k for k, n in demo.NOMBRES_DETECCION.items()
+            sentido=self.sentido, ruido=ruido, config_ruido=P.NIVELES_RUIDO[ruido],
+            deteccion=next(k for k, n in P.NOMBRES_DETECCION.items()
                            if n == self.v_deteccion.get()),
-            arq=next(k for k, n in demo.NOMBRES_ARQ.items() if n == self.v_arq.get()),
-            ventana=self._entero(self.v_ventana.get(), demo.VENTANA_DEFECTO),
-            fragmento=self._entero(self.v_fragmento.get(), demo.FRAGMENTO_DEFECTO),
-            mensaje=self.texto.get("1.0", "end-1c"),
+            arq=next(k for k, n in P.NOMBRES_ARQ.items() if n == self.v_arq.get()),
+            ventana=self._entero(self.v_ventana.get(), P.VENTANA_DEFECTO),
+            fragmento=self._entero(self.v_fragmento.get(), P.FRAGMENTO_DEFECTO),
+            mensaje=mensaje, mensaje_recortado=recortado,
         )
 
     def _emitir(self) -> None:
@@ -240,4 +246,10 @@ class Columna(tk.Frame):
         self.v_calc["a"].set(f"{calc.a:.2f}")
         n = len(p.mensaje.encode("utf-8"))
         self.v_conteo.set(f"{n} bytes en {P.numero_tramas(n, p.fragmento)} tramas")
+        if p.mensaje_recortado:
+            self.v_tope.set(f"El mensaje pasa de 2 KB. Se envían solo los primeros "
+                            f"{P.MAX_MENSAJE_BYTES} bytes; el resto se ignora.")
+            self.aviso_tope.pack(fill="x", padx=MARGEN, pady=(0, 16))
+        else:
+            self.aviso_tope.pack_forget()
         self.al_cambiar(p)

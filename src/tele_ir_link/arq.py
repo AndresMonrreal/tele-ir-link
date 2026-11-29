@@ -49,7 +49,6 @@ from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento, TipoEvent
 from tele_ir_link.tramas import (
     MAX_DATOS,
     METODOS,
-    TAM_ENCABEZADO,
     TipoTrama,
     Trama,
     armar_trama,
@@ -517,10 +516,11 @@ class _Simulador:
             escala_tiempo=0.0)
 
         # tiempos, todos de Medio
-        tam_check = METODOS[metodo].tamano
-        self.tf = [self.medio.tiempo_transmision_s(TAM_ENCABEZADO + len(f) + tam_check)
-                   for f in self.frag]
-        self.tf_resp = self.medio.tiempo_transmision_s(TAM_ENCABEZADO + tam_check)
+        # el largo de cada trama se mide de la trama real: el CHECK puede crecer con los datos
+        self.tf = [self.medio.tiempo_transmision_s(
+                       len(armar_trama(0, TipoTrama.DATOS, f, metodo))) for f in self.frag]
+        self.tf_resp = self.medio.tiempo_transmision_s(
+            len(armar_trama(0, TipoTrama.ACK, b"", metodo)))
         self.tp = self.medio.retardo_propagacion_s(self.distancia_m)
         self.ida_vuelta = [tf + 2 * self.tp + self.tf_resp for tf in self.tf]
         if margen_s is None:
