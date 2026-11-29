@@ -1,7 +1,8 @@
 """Pestaña "Señal y errores": osciloscopio, tabla de métodos de detección y Hamming.
 
-Solo dibuja. La señal sale de ui/senal.py, la tabla y el ejemplo de ui/errores.py y la
-trama de ui/demo.py (hasta que el ARQ real entregue las tramas).
+Solo dibuja. La señal sale de ui/senal.py y la tabla y el ejemplo de ui/errores.py. La trama
+que muestra por defecto es la primera dañada del escenario del Enlace (o la primera trama si
+ninguna se dañó); desde la bitácora del Enlace se puede abrir otra.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import zlib
 from tkinter import ttk
 
 from tele_ir_link.canal import MEDIOS
-from tele_ir_link.ui import demo, errores, senal, theme
+from tele_ir_link.ui import errores, senal, theme
 from tele_ir_link.ui.escena import EscenaTrama
 from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable
@@ -47,6 +48,7 @@ class PestanaSenal(PaginaDesplazable):
         self._t = (0.0, 0.0)
         self._debounce: str | None = None
         self._fija: EscenaTrama | None = None
+        self._defecto: EscenaTrama | None = None   # la del Enlace: primera dañada o primera trama
         self._construir()
         self.osc = Osciloscopio(self.cv, fuentes)
         self.rep = Reproductor(self, self._dibujar_progreso, self._iconos,
@@ -66,6 +68,10 @@ class PestanaSenal(PaginaDesplazable):
                  bg=theme.PAPEL).pack(side="left", anchor="s")
         tk.Label(cab, textvariable=self.v_sub, font=self.f.cuerpo, fg=theme.TINTA2,
                  bg=theme.PAPEL).pack(side="left", anchor="s", padx=(14, 0))
+        # cuando el número de trama y el byte SEQ del cable no coinciden (más de 256 tramas)
+        self.v_seq = tk.StringVar()
+        self.aviso_seq = tk.Label(cab, textvariable=self.v_seq, font=self.f.etiqueta,
+                                  fg=theme.TINTA, bg=theme.RESALTADOR, padx=6, pady=1)
 
         # reproducción
         self.b_ant = BotonIcono(w, "anterior", lambda: self._mover(-2))
@@ -131,7 +137,10 @@ class PestanaSenal(PaginaDesplazable):
         self._debounce = None
         if self.p is None:
             return
-        nueva = self._fija or demo.escena_demo(self.p)
+        nueva = self._fija or self._defecto
+        if nueva is None:
+            self._vaciar()
+            return
         if self.escena is None or nueva.recibida != self.escena.recibida \
                 or nueva.medio != self.escena.medio or nueva.seq != self.escena.seq:
             malos = nueva.bytes_danados
@@ -140,6 +149,28 @@ class PestanaSenal(PaginaDesplazable):
         self.w0 = senal.ventana_bits(self.w0, len(nueva.recibida))
         self._dibujar_inferior()
         self._reiniciar()
+
+    def fijar_defecto(self, escena: EscenaTrama | None) -> None:
+        """La trama que se muestra mientras nadie abra otra: la primera dañada del Enlace."""
+        self._defecto = escena
+        if self._fija is None and self.p is not None:
+            self._aplicar()
+
+    def _vaciar(self) -> None:
+        """No hay ninguna trama que mostrar (mensaje vacío o todo se perdió)."""
+        self.escena = None
+        self.rep.cancelar()
+        self.rep.reproduciendo = False
+        for lienzo in (self.cv, self.tabla, self.ham):
+            lienzo.delete("all")
+        self.v_titulo.set("Señal y errores")
+        self.v_sub.set("Ninguna trama llegó a B: no hay señal que mostrar")
+        self.v_evento.set("")
+        self.v_evento_txt.set("")
+        self.v_nota.set("")
+        self.v_seq.set("")
+        self.aviso_seq.pack_forget()
+        self._iconos()
 
     def mostrar_escena(self, escena: EscenaTrama) -> None:
         """Muestra una trama concreta (por ejemplo la que se abre desde el Enlace)."""
@@ -220,6 +251,8 @@ class PestanaSenal(PaginaDesplazable):
         self._datos = d
 
     def _dibujar_progreso(self, progreso: float | None = None) -> None:
+        if self.escena is None:
+            return
         self.osc.pintar(self.rep.progreso if progreso is None else progreso)
 
     # ------------------------------------------------------------------ animación
@@ -229,6 +262,8 @@ class PestanaSenal(PaginaDesplazable):
         self.rep.arrancar()
 
     def _alternar(self) -> None:
+        if self.escena is None:
+            return
         if self.rep.progreso >= 1.0:       # terminó: repetir desde el inicio
             self._reiniciar()
         else:
@@ -274,10 +309,14 @@ class PestanaSenal(PaginaDesplazable):
 
     # ------------------------------------------------------------------ navegación
     def _elegir_byte(self, i: int) -> None:
+        if self.escena is None:
+            return
         self.w0 = senal.ventana_bits(i, len(self.escena.recibida))
         self._reiniciar()
 
     def _mover(self, delta: int) -> None:
+        if self.escena is None:
+            return
         nuevo = senal.ventana_bits(self.w0 + delta, len(self.escena.recibida))
         if nuevo != self.w0:
             self.w0 = nuevo
@@ -290,14 +329,18 @@ class PestanaSenal(PaginaDesplazable):
         self.v_titulo.set(f"Señal de la trama {e.seq}")
         envio = "Primer envío" if e.primer_envio else "Reenvío"
         self.v_sub.set(f"{envio}, dañada en el canal" if n else f"{envio}, sin daño")
-        ev = e.evento or demo.EVENTO_DEMO
-        self.v_evento.set(f"Evento {ev[0]} de {ev[1]}")
+        self.v_evento.set(f"Evento {e.evento[0]} de {e.evento[1]}" if e.evento else "")
         cuando = {0: "llega a B sin errores", 1: "llega a B con 1 bit invertido"}.get(
             n, f"llega a B con {n} bits invertidos")
         self.v_evento_txt.set(f"La trama {e.seq} {cuando}.")
         nota = "Señal ilustrativa, dibujada a partir de los bits enviados y recibidos."
         extra = self._datos.perfil.nota
         self.v_nota.set(nota + (f" · {extra}" if extra else ""))
+        self.v_seq.set(e.nota_seq or "")
+        if e.nota_seq:
+            self.aviso_seq.pack(side="left", anchor="s", padx=(14, 0))
+        else:
+            self.aviso_seq.pack_forget()
 
     # ------------------------------------------------------------------ tabla y Hamming
     def _dibujar_inferior(self) -> None:

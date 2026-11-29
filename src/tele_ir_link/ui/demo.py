@@ -1,4 +1,4 @@
-"""Datos de maqueta. Se reemplazan por los del repo cuando existan."""
+"""Datos de maqueta: solo para las pruebas. La pestaña Enlace ya corre ``arq.simular``."""
 
 from __future__ import annotations
 
@@ -11,33 +11,13 @@ if TYPE_CHECKING:
     from tele_ir_link.eventos import Escenario
     from tele_ir_link.ui.parametros import Parametros
 
-MENSAJE_DEMO = ("Hola desde el simulador de enlace de datos de TELE U2, "
-                "este es un mensaje de prueba final.")
+# Los nombres y valores por defecto de la columna viven en ui/parametros.py y los niveles de
+# ruido en arq.py; aquí solo se reexportan para las pruebas.
+from tele_ir_link.ui.parametros import (  # noqa: E402
+    ARQ_DEFECTO, DETECCION_DEFECTO, FRAGMENTO_DEFECTO, MENSAJE_DEFECTO, NIVELES_RUIDO,
+    NOMBRES_ARQ, NOMBRES_DETECCION, RUIDO_DEFECTO, VENTANA_DEFECTO)
 
-# TODO: reemplazar por los de tele_ir_link.main cuando feat/arq llegue a main.
-# Mismos nombres y valores que NIVELES_RUIDO de feat/arq (no se importa nada de esa rama).
-NIVELES_RUIDO: dict[str, ConfigRuido] = {
-    "sin ruido": ConfigRuido(),
-    "bajo": ConfigRuido(prob_bit=0.0005),
-    "medio": ConfigRuido(prob_bit=0.001, prob_rafaga=0.05),
-    "alto": ConfigRuido(prob_bit=0.002, prob_rafaga=0.10, prob_perdida=0.05),
-}
-RUIDO_DEFECTO = "medio"
-
-# TODO: reemplazar por arq.MODOS / NOMBRES_ARQ cuando feat/arq llegue a main.
-NOMBRES_ARQ: dict[str, str] = {
-    "pare_espera": "Pare y espere",
-    "retroceda_n": "Retroceda N",
-    "rechazo_selectivo": "Rechazo selectivo",
-}
-ARQ_DEFECTO = "retroceda_n"
-
-NOMBRES_DETECCION: dict[str, str] = {
-    "ninguno": "Ninguna", "vrc": "VRC", "lrc": "LRC", "checksum": "Checksum", "crc": "CRC-16",
-}
-DETECCION_DEFECTO = "crc"
-VENTANA_DEFECTO = 4
-FRAGMENTO_DEFECTO = 12
+MENSAJE_DEMO = MENSAJE_DEFECTO
 
 
 # --- escena de la pestaña "Señal y errores" (maqueta)
@@ -78,8 +58,7 @@ def escena_demo(p: "Parametros", seq: int = SEQ_DEMO) -> "EscenaTrama":
 
 
 # --- escenario fijo de la pestaña "Enlace" (maqueta)
-# TODO (fase 5): reemplazar escenario_demo() por los eventos que entregue el ARQ real; la
-# pestaña solo lee un Escenario (ver eventos.py).
+# Escenario fijo para probar la lógica de ui/enlace.py sin depender del ARQ.
 MEDIO_DEMO = "par_trenzado_utp"
 DISTANCIA_DEMO = 100.0
 ARQ_DEMO = "retroceda_n"
@@ -87,7 +66,7 @@ VENTANA_DEMO = 4
 FRAGMENTO_DEMO = 12
 DETECCION_DEMO = "crc"
 ETIQUETA_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                  "checksum": "Checksum", "crc": "CRC"}
+                  "checksum": "Checksum", "crc": "CRC"}   # igual que enlace.NOMBRES_CHECK
 
 # (seq, estado) en orden de salida, ranuras seguidas: 3 dañada, 4 perdida, 5 descartada
 ENVIOS_DEMO = [(0, "ok"), (1, "ok"), (2, "ok"), (3, "danada"), (4, "perdida"),

@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import tkinter as tk
 
+from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.tabs.asincrona_sincrona import PestanaAsincrona
+from tele_ir_link.ui.tabs.comparar import PestanaComparar
 from tele_ir_link.ui.tabs.enlace import PestanaEnlace
 from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
 from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
 PESTANAS: list[tuple[str, str]] = [
-    ("Enlace", "Fase 4 (datos demo) y fase 5 (real, cuando feat/arq esté en main)."),
+    ("Enlace", "Fase 5: simulación real con arq.simular."),
     ("Señal y errores", "Fase 2: osciloscopio, tabla VRC/LRC/CRC/Checksum y Hamming (7,4)."),
-    ("Gráficas", "Fase 6: faltan los experimentos de ruido y atenuación en el repo."),
-    ("Comparar ARQ", "Fase 5: arq.py todavía está en feat/arq, no en main."),
+    ("Gráficas", "Fase 6: experimentos.py ya calcula los datos; falta dibujarlos."),
+    ("Comparar ARQ", "Fase 5: los tres modos sobre el mismo enlace."),
     ("Asíncrona vs síncrona", "Fase 3: se conectará con transmision.py."),
 ]
 
@@ -47,11 +49,14 @@ class App(tk.Tk):
         self.senal = PestanaSenal(self.area, self.fuentes)
         self.paginas["Señal y errores"] = self.senal
         self.enlace = PestanaEnlace(self.area, self.fuentes, self.abrir_senal,
-                                    self.v_estado.set)
+                                    self.v_estado.set, self._al_resultado_enlace)
         self.paginas["Enlace"] = self.enlace
+        self.comparar = PestanaComparar(self.area, self.fuentes)
+        self.paginas["Comparar ARQ"] = self.comparar
         self.asincrona = PestanaAsincrona(self.area, self.fuentes)
         self.paginas["Asíncrona vs síncrona"] = self.asincrona
         if self.parametros is not None:
+            self.comparar.actualizar(self.parametros)
             self.senal.actualizar(self.parametros)
             self.asincrona.actualizar(self.parametros)
             self.enlace.actualizar(self.parametros)
@@ -121,6 +126,13 @@ class App(tk.Tk):
             senal.actualizar(parametros)
             self.asincrona.actualizar(parametros)
             self.enlace.actualizar(parametros)
+            self.comparar.actualizar(parametros)
+
+    def _al_resultado_enlace(self, res) -> None:
+        """Señal y errores abre, por defecto, la primera trama dañada de este escenario."""
+        esc = res.escenario
+        i = E.indice_senal_inicial(esc)
+        self.senal.fijar_defecto(None if i is None else E.escena_de_evento(esc, i))
 
     def abrir_senal(self, escena) -> None:
         """Desde la bitácora del Enlace: abre "Señal y errores" en esa trama."""
@@ -131,6 +143,7 @@ class App(tk.Tk):
         """"Reiniciar transmisión": repite el enlace desde el inicio."""
         if hasattr(self, "enlace"):
             self.enlace.reiniciar()
+            self.comparar.reiniciar()
 
 
 def main() -> None:

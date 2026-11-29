@@ -150,31 +150,9 @@ def test_pestana_asincrona_flujo_completo(app, reloj, paso, usar_reloj):
     app.update()
 
 
-def test_pestana_enlace_aviso_demo_y_simplex(app):
-    from tele_ir_link.canal import Sentido
+def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app, poner_demo):
     pg = app.enlace
-    assert "Datos demo" in pg.v_aviso.get() and "para UTP" not in pg.v_aviso.get()
-    app.columna.v_medio.set(MEDIOS["fibra_monomodo"].nombre)
-    app.columna._al_cambiar_medio()
-    app.update()
-    assert pg.v_aviso.get() == ("Datos demo para UTP a 100 m; la simulación real llega "
-                                "con el ARQ")
-    assert len(pg.esc.eventos) == 20                    # no se inventó otro escenario
-    assert pg.esc.medio == "par_trenzado_utp"
-    app.columna.v_medio.set(MEDIOS["par_trenzado_utp"].nombre)
-    app.columna._al_cambiar_medio()
-    app.update()
-    assert "para UTP" not in pg.v_aviso.get()
-    app.columna._elegir_sentido(Sentido.SIMPLEX)        # simplex: aviso en vez de diagrama
-    app.update()
-    assert pg._simplex and pg.f_simplex.winfo_ismapped() and not pg.cvd.winfo_ismapped()
-    app.columna._elegir_sentido(Sentido.DUPLEX)
-    app.update()
-    assert not pg._simplex and pg.cvd.winfo_ismapped() and not pg.f_simplex.winfo_ismapped()
-
-
-def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app):
-    pg = app.enlace
+    poner_demo(pg)
     pg.rep.saltar(pg.esc.eventos[11].t / pg.t_total)            # evento 12 (ACK 3)
     assert pg._link == 6
     pg._clic_bitacora(type("E", (), {"x": 1100, "y": 10})())
@@ -191,6 +169,7 @@ def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app):
 def test_senal_y_errores_usa_distancia_hamming_si_existe(app, monkeypatch):
     from tele_ir_link import hamming
     app.seleccionar("Señal y errores")
+    app.senal.fijar_defecto(demo.escena_demo(app.columna.parametros()))   # 8 bits invertidos
     monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
     app.senal._aplicar()
     app.senal.rep.cancelar()
