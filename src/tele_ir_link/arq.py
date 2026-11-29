@@ -13,23 +13,49 @@ El mensaje se parte en fragmentos y al final se manda una trama de DATOS con 0 b
 
 El ACK lleva el SEQ de la trama confirmada (en retroceda N es acumulativo: confirma
 todas hasta esa). El NACK lleva el SEQ de la trama que se pide de nuevo.
+
+Hay dos formas de correrlo:
+
+- ``enviar_mensaje`` / ``recibir_mensaje`` / ``transmitir_simulado``: en tiempo real, con
+  hilos y un FIN al final del mensaje.
+- ``simular``: en tiempo virtual (sin esperas ni hilos) y con semilla. Devuelve además de
+  las ``Estadisticas`` un ``eventos.Escenario`` con todo lo que pasó (datos, respuestas y
+  temporizadores) para que la interfaz lo dibuje. Los tiempos salen de ``canal.Medio``.
 """
 
 from __future__ import annotations
 
+import heapq
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
-from typing import Callable
 
-from tele_ir_link.canal import Canal, CanalSimulado, ConfigRuido
-from tele_ir_link.tramas import MAX_DATOS, TipoTrama, Trama, armar_trama, leer_trama
+from tele_ir_link.canal import MEDIOS, Canal, CanalSimulado, ConfigRuido, Sentido
+from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento, TipoEvento
+from tele_ir_link.tramas import (
+    MAX_DATOS,
+    METODOS,
+    TAM_ENCABEZADO,
+    TipoTrama,
+    Trama,
+    armar_trama,
+    leer_trama,
+)
 
 PARE_ESPERA = "pare_espera"
 RETROCEDA_N = "retroceda_n"
 RECHAZO_SELECTIVO = "rechazo_selectivo"
 MODOS = (PARE_ESPERA, RETROCEDA_N, RECHAZO_SELECTIVO)
 
+NIVELES_RUIDO: dict[str, ConfigRuido] = {
+    "sin ruido": ConfigRuido(),
+    "bajo": ConfigRuido(prob_bit=0.0005),
+    "medio": ConfigRuido(prob_bit=0.001, prob_rafaga=0.05),
+    "alto": ConfigRuido(prob_bit=0.002, prob_rafaga=0.10, prob_perdida=0.05),
+}
+
+MEDIO_DEFECTO = "par_trenzado_utp"
 TAM_FRAGMENTO = 32
 VENTANA = 4
 TIMEOUT = 0.2
@@ -397,3 +423,502 @@ def transmitir_simulado(mensaje: bytes, modo: str, metodo: str,
         raise resultado["error"]  # type: ignore[misc]
     stats.errores_detectados += stats_rx.errores_detectados
     return resultado["datos"], stats  # type: ignore[return-value]
+
+
+# ======================================================================================
+# Simulación en tiempo virtual: devuelve el Escenario (lista de eventos) para la interfaz
+# ======================================================================================
+#
+# No hay hilos ni esperas: una cola de eventos avanza un reloj virtual. Los tiempos salen
+# de canal.Medio (tiempo de transmisión y retardo de propagación). El ruido lo pone
+# CanalSimulado (con escala_tiempo=0, así su reloj real no estorba): aquí solo se usa su
+# generador con semilla, la pérdida, los bits volteados y el ruido propio del medio.
+#
+# Diferencias con la versión en tiempo real:
+# - No hay trama FIN: el receptor sabe cuántos fragmentos son. Un mensaje vacío no manda nada.
+# - El SEQ de la trama en el cable es de 8 bits (0-255); en los eventos ``seq`` es el índice
+#   del fragmento (0 a total-1), que es lo que dibuja la interfaz.
+
+EPS_NAK = 1e-12   # tolerancia para decidir si un NAK es de una copia vieja (s)
+
+_NOMBRE_VERIFICACION = {"ninguno": "Sin verificación", "vrc": "VRC", "lrc": "LRC",
+                        "checksum": "Checksum", "crc": "CRC"}
+
+# prioridad de los eventos que ocurren en el mismo instante
+_LLEGA_DATOS, _LLEGA_RESPUESTA, _TEMPORIZADOR, _FIN_TX = range(4)
+
+
+class EnlaceCaido(ConnectionError):
+    """Se agotaron los reintentos. Conserva lo ocurrido hasta ese momento."""
+
+    def __init__(self, motivo: str, stats: Estadisticas, escenario: Escenario) -> None:
+        super().__init__(motivo)
+        self.stats = stats
+        self.escenario = escenario
+
+
+@dataclass
+class _Respuesta:
+    """Una respuesta de B (ACK o NAK) en espera de que el medio esté libre."""
+
+    tipo: TipoTrama
+    seq: int            # índice del fragmento al que se refiere
+
+
+class _Simulador:
+    def __init__(self, mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None,
+                 semilla: int | None, medio: str, distancia_m: float | None, sentido: Sentido,
+                 ventana: int, tam_fragmento: int, max_reintentos: int,
+                 margen_s: float | None) -> None:
+        self.modo = modo
+        self.metodo = metodo
+        self.sentido = sentido
+        self.simplex = sentido is Sentido.SIMPLEX
+        self.selectivo = modo == RECHAZO_SELECTIVO
+        self.W = 1 if modo == PARE_ESPERA else ventana
+        self.max_reintentos = max_reintentos
+        self.medio_clave = medio
+        self.medio = MEDIOS[medio]
+        self.distancia_m = self.medio.distancia_tipica_m if distancia_m is None else distancia_m
+        self.mensaje = mensaje
+        self.tam_fragmento = tam_fragmento
+        self.frag = [mensaje[i:i + tam_fragmento] for i in range(0, len(mensaje), tam_fragmento)]
+        self.total = len(self.frag)
+
+        # el canal solo aporta el ruido; el tiempo lo llevamos nosotros
+        self.canal_a, self.canal_b = CanalSimulado.crear_enlace(
+            config, semilla, medio=self.medio, distancia_m=self.distancia_m, sentido=sentido,
+            escala_tiempo=0.0)
+
+        # tiempos, todos de Medio
+        tam_check = METODOS[metodo].tamano
+        self.tf = [self.medio.tiempo_transmision_s(TAM_ENCABEZADO + len(f) + tam_check)
+                   for f in self.frag]
+        self.tf_resp = self.medio.tiempo_transmision_s(TAM_ENCABEZADO + tam_check)
+        self.tp = self.medio.retardo_propagacion_s(self.distancia_m)
+        self.ida_vuelta = [tf + 2 * self.tp + self.tf_resp for tf in self.tf]
+        if margen_s is None:
+            # Con medio compartido (semidúplex) la respuesta puede esperar detrás de las
+            # tramas de la ventana, así que el margen crece con ella.
+            margen_s = (max(self.tf, default=0.0) + self.tf_resp)
+            if sentido is Sentido.SEMIDUPLEX:
+                margen_s *= self.W
+        self.margen = margen_s
+        self.temporizador = [rtt + margen_s for rtt in self.ida_vuelta]
+
+        # reloj y cola de eventos
+        self.cola: list[tuple[float, int, int, int, tuple]] = []
+        self._orden = 0
+        self.libre = {"a": 0.0, "b": 0.0, "m": 0.0}     # cuándo queda libre cada transmisor
+
+        # salida
+        self.eventos: list[Evento] = []
+        self.stats = Estadisticas(tramas_utiles=self.total)
+        self.error: str | None = None
+
+        # emisor (A)
+        self.activo = self.total > 0
+        self.base = 0
+        self.siguiente = 0
+        self.mayor = -1                                  # mayor índice enviado
+        self.fallos = 0                                  # retroceda N: fallos sin avanzar
+        self.gen = 0                                     # retroceda N: temporizador vigente
+        self.envio_id = [0] * self.total
+        self.ultimo_envio = [0.0] * self.total
+        self.enviadas: set[int] = set()
+        self.reenviadas: set[int] = set()
+        self.confirmadas: set[int] = set()               # rechazo selectivo
+        self.cola_reenvio: deque[int] = deque()
+        self.en_cola: set[int] = set()
+        self.reenvios = [0] * self.total
+
+        # receptor (B)
+        self.cola_b: deque[_Respuesta] = deque()
+        self.esperada = 0
+        self.partes: list[bytes] = []
+        self.rbase = 0
+        self.guardadas: dict[int, bytes] = {}
+        self.nak_base = -1
+
+    # ------------------------------------------------------------------ utilidades
+
+    @staticmethod
+    def _por_canal(origen: CanalSimulado, destino: CanalSimulado, trama: bytes) -> bytes | None:
+        """Pasa ``trama`` por el canal: lo que llega (con ruido), o None si se perdió."""
+        origen.enviar(trama)
+        return destino.recibir(0.0)
+
+    def _programar(self, t: float, tipo: int, datos: tuple) -> None:
+        self._orden += 1
+        heapq.heappush(self.cola, (t, tipo, self._orden, tipo, datos))
+
+    def _registrar(self, t: float, t_salida: float, direccion: Direccion, tipo: TipoEvento,
+                   seq: int, estado: Estado, descripcion: str,
+                   enviada: bytes | None = None, recibida: bytes | None = None) -> None:
+        self.eventos.append(Evento(t, t_salida, direccion, tipo, seq, estado, descripcion,
+                                   enviada, recibida))
+
+    def _fallar(self, motivo: str) -> None:
+        self.error = motivo
+        self.activo = False
+
+    @property
+    def _nombre(self) -> str:
+        return _NOMBRE_VERIFICACION[self.metodo]
+
+    def _clave(self, lado: str) -> str:
+        return "m" if self.sentido is Sentido.SEMIDUPLEX else lado
+
+    # -------------------------------------------------------------- ciclo principal
+
+    def correr(self) -> bytes:
+        self._bombear(0.0)
+        while self.cola:
+            t = self.cola[0][0]
+            while self.cola and self.cola[0][0] == t:
+                _, _, _, tipo, datos = heapq.heappop(self.cola)
+                self._atender(t, tipo, datos)
+            self._bombear(t)
+        if self.activo and not self.simplex and self.error is None:
+            self._fallar("El enlace dejó de responder")
+        self.stats.errores_corregidos = len(self.reenviadas)
+        return b"".join(self.partes)
+
+    def escenario(self) -> Escenario:
+        self.eventos.sort(key=lambda e: e.t)
+        return Escenario(self.eventos, self.mensaje, self.tam_fragmento, self.metodo, self.modo,
+                         self.W, self.medio_clave, self.distancia_m, es_demo=False)
+
+    def _atender(self, t: float, tipo: int, datos: tuple) -> None:
+        if tipo == _LLEGA_DATOS:
+            self._datos_llegan(t, *datos)
+        elif tipo == _LLEGA_RESPUESTA:
+            self._respuesta_llega(t, *datos)
+        elif tipo == _TEMPORIZADOR:
+            self._vence(t, datos)
+        # _FIN_TX solo despierta al transmisor
+
+    # ------------------------------------------------------------------ transmisión
+
+    def _bombear(self, ahora: float) -> None:
+        """Si un transmisor está libre y tiene algo que mandar, lo manda ahora."""
+        if self.sentido is Sentido.SEMIDUPLEX:
+            if self.libre["m"] <= ahora:
+                if self.cola_b:
+                    self._empezar_respuesta(ahora)
+                elif self.activo or self.simplex:
+                    self._empezar_datos_si_hay(ahora)
+            return
+        if self.libre["a"] <= ahora:
+            self._empezar_datos_si_hay(ahora)
+        if self.libre["b"] <= ahora and self.cola_b:
+            self._empezar_respuesta(ahora)
+
+    def _proximo_a_enviar(self) -> int | None:
+        if self.selectivo:
+            while self.cola_reenvio:
+                k = self.cola_reenvio.popleft()
+                self.en_cola.discard(k)
+                if k not in self.confirmadas:
+                    return k
+        limite = self.total if self.simplex else min(self.base + self.W, self.total)
+        if self.siguiente < limite:
+            self.siguiente += 1
+            return self.siguiente - 1
+        return None
+
+    def _empezar_datos_si_hay(self, s: float) -> None:
+        if not self.activo and not self.simplex:
+            return
+        k = self._proximo_a_enviar()
+        if k is None:
+            return
+        trama = armar_trama(k % 256, TipoTrama.DATOS, self.frag[k], self.metodo)
+        fin = s + self.tf[k]
+        self.libre[self._clave("a")] = fin
+        self._programar(fin, _FIN_TX, ())
+        reenvio = k in self.enviadas
+        self.stats.tramas_enviadas += 1
+        if reenvio:
+            self.stats.retransmisiones += 1
+            self.reenviadas.add(k)
+        self.enviadas.add(k)
+        self.mayor = max(self.mayor, k)
+        self.envio_id[k] += 1
+        self.ultimo_envio[k] = s
+        recibida = self._por_canal(self.canal_a, self.canal_b, trama)
+        self._programar(fin + self.tp, _LLEGA_DATOS, (k, s, trama, recibida, reenvio))
+        if self.simplex:
+            return
+        if self.selectivo:
+            self._programar(s + self.temporizador[k], _TEMPORIZADOR, (k, self.envio_id[k]))
+        elif k == self.base:
+            self._armar(s + self.temporizador[k])
+
+    def _armar(self, vence: float) -> None:
+        """Retroceda N / pare y espere: reinicia el temporizador de la trama base."""
+        self.gen += 1
+        self._programar(vence, _TEMPORIZADOR, (self.gen,))
+
+    def _empezar_respuesta(self, s: float) -> None:
+        r = self.cola_b.popleft()
+        trama = armar_trama(r.seq % 256, r.tipo, b"", self.metodo)
+        fin = s + self.tf_resp
+        self.libre[self._clave("b")] = fin
+        self._programar(fin, _FIN_TX, ())
+        recibida = self._por_canal(self.canal_b, self.canal_a, trama)
+        self._programar(fin + self.tp, _LLEGA_RESPUESTA, (r.tipo, r.seq, s, trama, recibida))
+
+    def _responder(self, tipo: TipoTrama, seq: int) -> None:
+        if not self.simplex and 0 <= seq < self.total:
+            self.cola_b.append(_Respuesta(tipo, seq))
+
+    # ------------------------------------------------------------ receptor (lado B)
+
+    def _datos_llegan(self, t: float, k: int, s: float, enviada: bytes,
+                      recibida: bytes | None, reenvio: bool) -> None:
+        if recibida is None:
+            sin = "; sin retorno, no se recupera" if self.simplex else ""
+            self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, Estado.PERDIDA,
+                            "Perdida en el canal" + sin, enviada, None)
+            return
+        trama = leer_trama(recibida, self.metodo)
+        if trama is None:
+            self.stats.errores_detectados += 1
+            accion = self._nak_por_danada()
+            sin = "se descarta (sin retorno)" if self.simplex else accion
+            self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, Estado.DANADA,
+                            f"{self._nombre} incorrecto, {sin}", enviada, recibida)
+            return
+        if self.simplex:
+            estado, accion = self._aceptar_simplex(trama)
+        elif self.selectivo:
+            estado, accion = self._aceptar_selectivo(trama, k)
+        else:
+            estado, accion = self._aceptar_en_orden(trama, k)
+        danada = recibida != enviada
+        if danada:
+            estado = Estado.DANADA
+            desc = f"Dañada y {self._nombre} no la detectó, {accion}"
+        else:
+            previo = "Reenvío recibido, " if reenvio else ""
+            desc = f"{previo}{self._nombre} correcto, {accion}"
+        self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, estado, desc, enviada, recibida)
+
+    def _nak_por_danada(self) -> str:
+        """Una trama dañada no tiene SEQ confiable: B pide la que espera."""
+        if self.selectivo:
+            if self.rbase < self.total and self.nak_base != self.rbase:
+                self.nak_base = self.rbase
+                self._responder(TipoTrama.NACK, self.rbase)
+                return f"B pide la {self.rbase} (NAK)"
+            return "se descarta"
+        if self.esperada < self.total:
+            self._responder(TipoTrama.NACK, self.esperada)
+            return f"B pide la {self.esperada} (NAK)"
+        return "se ignora"
+
+    def _aceptar_simplex(self, trama: Trama) -> tuple[Estado, str]:
+        if trama.tipo != TipoTrama.DATOS:
+            return Estado.DESCARTADA, "no es de datos, se ignora"
+        self.partes.append(trama.datos)
+        return Estado.OK, "B la acepta (sin respuesta)"
+
+    def _aceptar_en_orden(self, trama: Trama, k: int) -> tuple[Estado, str]:
+        """Pare y espere y retroceda N: solo se acepta la trama que toca."""
+        if trama.tipo != TipoTrama.DATOS:
+            return Estado.DESCARTADA, "no es de datos, se ignora"
+        if self.esperada < self.total and trama.seq == self.esperada % 256:
+            self._responder(TipoTrama.ACK, self.esperada)
+            self.partes.append(trama.datos)
+            self.esperada += 1
+            return Estado.OK, f"entregada, B responde ACK {self.esperada - 1}"
+        nombre = "Duplicada" if k < self.esperada else "Fuera de orden"
+        if self.esperada > 0:
+            self._responder(TipoTrama.ACK, self.esperada - 1)
+            return Estado.DESCARTADA, (f"{nombre.lower()}, se descarta y se repite "
+                                       f"ACK {self.esperada - 1}")
+        return Estado.DESCARTADA, f"{nombre.lower()}, se descarta"
+
+    def _aceptar_selectivo(self, trama: Trama, k: int) -> tuple[Estado, str]:
+        if trama.tipo != TipoTrama.DATOS:
+            return Estado.DESCARTADA, "no es de datos, se ignora"
+        desfase = (trama.seq - self.rbase) % 256
+        if desfase < self.W:
+            ind = self.rbase + desfase
+            if ind >= self.total:
+                return Estado.DESCARTADA, "SEQ fuera de rango, se ignora"
+            self._responder(TipoTrama.ACK, ind)
+            if ind in self.guardadas:
+                return Estado.DESCARTADA, f"duplicada, se repite ACK {ind}"
+            self.guardadas[ind] = trama.datos
+            en_orden = ind == self.rbase
+            while self.rbase in self.guardadas:
+                self.partes.append(self.guardadas.pop(self.rbase))
+                self.rbase += 1
+            if en_orden:
+                return Estado.OK, f"entregada, B responde ACK {ind}"
+            return Estado.OK, f"fuera de orden, B la guarda y responde ACK {ind}"
+        if desfase >= 256 - self.W:
+            ind = self.rbase - (256 - desfase)
+            self._responder(TipoTrama.ACK, ind)
+            return Estado.DESCARTADA, f"ya entregada, se repite ACK {ind}"
+        return Estado.DESCARTADA, "fuera de la ventana, se ignora"
+
+    # ------------------------------------------------------------ emisor (lado A)
+
+    def _respuesta_llega(self, t: float, tipo: TipoTrama, seq: int, s: float,
+                         enviada: bytes, recibida: bytes | None) -> None:
+        nombre = "ACK" if tipo is TipoTrama.ACK else "NAK"
+        tipo_ev = TipoEvento.ACK if tipo is TipoTrama.ACK else TipoEvento.NAK
+        if tipo is TipoTrama.ACK:
+            texto = (f"ACK acumulativo hasta la {seq}" if self.modo == RETROCEDA_N
+                     else f"ACK de la {seq}")
+        else:
+            texto = f"NAK: B pide la {seq}"
+        leida = leer_trama(recibida, self.metodo) if recibida is not None else None
+        if recibida is None:
+            estado, desc = Estado.PERDIDA, f"{nombre} perdido en el canal"
+        elif leida is None:
+            self.stats.errores_detectados += 1
+            estado, desc = Estado.DANADA, f"{nombre} dañado, {self._nombre} incorrecto: A lo descarta"
+        elif recibida != enviada:
+            estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} no lo detectó"
+        else:
+            estado, desc = Estado.OK, texto
+        self._registrar(t, s, Direccion.B_A, tipo_ev, seq, estado, desc)
+        if leida is None or not self.activo:
+            return
+        k = self._resolver(leida.seq)
+        if k is None:
+            return
+        if leida.tipo == TipoTrama.ACK:
+            self._ack(t, k)
+        elif leida.tipo == TipoTrama.NACK:
+            self._nak(t, k)
+
+    def _resolver(self, seq: int) -> int | None:
+        """Pasa un SEQ de 8 bits al índice dentro de lo ya enviado de la ventana."""
+        for k in range(self.base, min(self.mayor, self.base + self.W - 1) + 1):
+            if k % 256 == seq:
+                return k
+        return None
+
+    def _ack(self, t: float, k: int) -> None:
+        if self.selectivo:
+            self.confirmadas.add(k)
+            while self.base in self.confirmadas:
+                self.base += 1
+        else:                                        # acumulativo
+            self._avanzar(t, k + 1)
+        if self.base >= self.total:
+            self.activo = False
+            self.gen += 1                            # cancela el temporizador
+
+    def _avanzar(self, t: float, nueva_base: int) -> None:
+        if nueva_base <= self.base:
+            return
+        self.base = nueva_base
+        self.siguiente = max(self.siguiente, self.base)
+        self.fallos = 0
+        if self.base < self.siguiente:               # la nueva base ya va en camino
+            self._armar(t + self.temporizador[self.base])
+        else:
+            self.gen += 1
+
+    def _nak_viejo(self, t: float, k: int) -> bool:
+        """Un NAK que llega antes de que pudiera responder a la última copia es de una vieja."""
+        return t < self.ultimo_envio[k] + self.ida_vuelta[k] - EPS_NAK
+
+    def _nak(self, t: float, k: int) -> None:
+        if self.selectivo:
+            if k in self.confirmadas or k in self.en_cola or self._nak_viejo(t, k):
+                return
+            self._pedir_reenvio(k)
+            return
+        # B espera la k: todo lo anterior ya llegó
+        self._avanzar(t, k)
+        if k != self.base or self._nak_viejo(t, k):
+            return
+        self.fallos += 1
+        if self.fallos > self.max_reintentos:
+            self._fallar(f"Se superó el máximo de {self.max_reintentos} reintentos")
+            return
+        self.siguiente = self.base                   # regresar y reenviar desde la fallida
+        self.gen += 1
+
+    def _pedir_reenvio(self, k: int) -> None:
+        self.reenvios[k] += 1
+        if self.reenvios[k] > self.max_reintentos:
+            self._fallar(f"La trama {k} superó el máximo de {self.max_reintentos} reintentos")
+            return
+        self.en_cola.add(k)
+        self.cola_reenvio.append(k)
+
+    def _vence(self, t: float, datos: tuple) -> None:
+        if not self.activo:
+            return
+        if self.selectivo:
+            k, envio = datos
+            if k in self.confirmadas or envio != self.envio_id[k] or k in self.en_cola:
+                return
+            self.stats.timeouts += 1
+            self._registrar(t, t, Direccion.A_B, TipoEvento.TEMPORIZADOR, k, Estado.OK,
+                            f"Vence el temporizador de la {k}: A la reenvía")
+            self._pedir_reenvio(k)
+            return
+        (gen,) = datos
+        if gen != self.gen or self.base >= self.total:
+            return
+        k = self.base
+        self.stats.timeouts += 1
+        accion = (f"A reenvía la {k}" if self.W == 1
+                  else f"A reenvía desde la {k} (retroceda N)")
+        self._registrar(t, t, Direccion.A_B, TipoEvento.TEMPORIZADOR, k, Estado.OK,
+                        f"Vence el temporizador de la {k}: {accion}")
+        self.gen += 1
+        self.fallos += 1
+        if self.fallos > self.max_reintentos:
+            self._fallar(f"Se superó el máximo de {self.max_reintentos} reintentos sin respuesta")
+            return
+        self.siguiente = self.base
+
+
+def simular(mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None = None,
+            semilla: int | None = None, *, medio: str = MEDIO_DEFECTO,
+            distancia_m: float | None = None, sentido: Sentido = Sentido.DUPLEX,
+            ventana: int = VENTANA, tam_fragmento: int = TAM_FRAGMENTO,
+            max_reintentos: int = MAX_REINTENTOS,
+            margen_s: float | None = None) -> tuple[bytes, Estadisticas, Escenario]:
+    """Corre el ARQ ``modo`` en tiempo virtual y devuelve (recibido, estadísticas, escenario).
+
+    - ``medio`` y ``distancia_m`` (por defecto la típica del medio) fijan los tiempos de
+      transmisión y propagación y el ruido propio del medio; ``config`` suma ruido extra.
+    - ``sentido``: DUPLEX (A y B transmiten a la vez), SEMIDUPLEX (comparten el medio: no
+      transmiten al mismo tiempo) o SIMPLEX (solo A→B: sin ACK ni NAK, nada se reenvía).
+    - Temporizador de cada trama: su transmisión + ida y vuelta + ``margen_s``. Si no se da,
+      el margen es lo que tardan una trama y su respuesta (por la ventana en semidúplex).
+    - Con la misma ``semilla`` el resultado es siempre el mismo.
+
+    Lanza ``EnlaceCaido`` (una ``ConnectionError``) si una trama supera ``max_reintentos``;
+    esa excepción trae ``stats`` y ``escenario`` con lo ocurrido hasta ahí.
+    """
+    _validar(modo, ventana)
+    if metodo not in METODOS:
+        raise ValueError(f"Método desconocido: {metodo!r}. Opciones: {list(METODOS)}")
+    if medio not in MEDIOS:
+        raise ValueError(f"Medio desconocido: {medio!r}. Opciones: {list(MEDIOS)}")
+    if not 1 <= tam_fragmento <= MAX_DATOS:
+        raise ValueError(f"tam_fragmento debe estar entre 1 y {MAX_DATOS}")
+    if distancia_m is not None and distancia_m < 0:
+        raise ValueError("distancia_m no puede ser negativa")
+    if margen_s is not None and margen_s < 0:
+        raise ValueError("margen_s no puede ser negativo")
+
+    sim = _Simulador(mensaje, modo, metodo, config, semilla, medio, distancia_m, sentido,
+                     ventana, tam_fragmento, max_reintentos, margen_s)
+    recibido = sim.correr()
+    escenario = sim.escenario()
+    if sim.error is not None:
+        raise EnlaceCaido(sim.error, sim.stats, escenario)
+    return recibido, sim.stats, escenario

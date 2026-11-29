@@ -2,18 +2,11 @@
 
 from __future__ import annotations
 
-from tele_ir_link.arq import MODOS, Estadisticas, transmitir_simulado
+from tele_ir_link.arq import MODOS, NIVELES_RUIDO, Estadisticas, transmitir_simulado
 from tele_ir_link.canal import ConfigRuido
 from tele_ir_link.tramas import METODOS
 
 MENSAJE_DEFECTO = "Hola desde la ESP32, este es un mensaje de prueba del enlace infrarrojo."
-
-NIVELES_RUIDO: dict[str, ConfigRuido] = {
-    "sin ruido": ConfigRuido(),
-    "bajo": ConfigRuido(prob_bit=0.0005),
-    "medio": ConfigRuido(prob_bit=0.001, prob_rafaga=0.05),
-    "alto": ConfigRuido(prob_bit=0.002, prob_rafaga=0.10, prob_perdida=0.05),
-}
 
 NOMBRES_ARQ = {
     "pare_espera": "Pare y espere",
