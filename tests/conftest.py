@@ -33,9 +33,12 @@ def app():
             pagina._debounce = None
         pagina._aplicar()
         pagina.rep.cancelar()
+    a.enlace.esperar_simulacion()      # la simulación en su hilo, ya terminada
     a.enlace.rep.cancelar()
     yield a
     a.destroy()
+    import gc
+    gc.collect()               # que las variables de Tk se liberen aquí y no en un hilo de simulación
 
 
 @pytest.fixture
@@ -64,3 +67,19 @@ def usar_reloj(reloj):
         pagina.rep.reloj = reloj
 
     return _usar
+
+
+@pytest.fixture
+def poner_demo():
+    """Pone en la pestaña Enlace el escenario fijo de la demo (20 eventos, UTP a 100 m)."""
+
+    def _poner(pagina):
+        from tele_ir_link.arq import Estadisticas
+        from tele_ir_link.canal import Sentido
+        from tele_ir_link.ui import demo
+        from tele_ir_link.ui.simulacion import Resultado
+
+        pagina.mostrar(Resultado(demo.escenario_demo(), Estadisticas(), b"", Sentido.DUPLEX))
+        pagina.rep.cancelar()
+
+    return _poner
