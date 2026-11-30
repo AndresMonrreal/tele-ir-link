@@ -46,6 +46,7 @@ from dataclasses import dataclass
 
 from tele_ir_link.canal import MEDIOS, Canal, CanalSimulado, ConfigRuido, Sentido
 from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento, TipoEvento
+from tele_ir_link.hamming import distancia_hamming
 from tele_ir_link.tramas import (
     MAX_DATOS,
     METODOS,
@@ -53,6 +54,7 @@ from tele_ir_link.tramas import (
     Trama,
     armar_trama,
     leer_trama,
+    leer_trama_detalle,
 )
 
 PARE_ESPERA = "pare_espera"
@@ -93,7 +95,12 @@ class Estadisticas:
     # copias llegó dañada (y se detectó) o se perdió mientras B aún no la tenía, y al final
     # B la entregó con el contenido correcto. No cuentan los reenvíos de tramas sanas (los
     # de retroceda N tras un fallo, o el de un ACK perdido), ni las tramas dañadas que el
-    # CHECK no detectó (se entregan mal), ni nada en simplex (no hay reenvío).
+    # CHECK no detectó (se entregan mal), ni nada en simplex por reenvío (no lo hay).
+    # Hay dos vías de corrección: el reenvío (ARQ) y, con un método que corrige (Hamming), el
+    # propio receptor: una trama que llegó con bits invertidos y se corrigió sin reenvío cuenta
+    # aquí (también en simplex) y en ``errores_detectados``, porque su CHECK no coincidió. Si
+    # Hamming "corrige" mal (2 o más errores en un bloque), la trama se entrega mal: no cuenta
+    # como corregida, aunque su CHECK sí falló y suma en ``errores_detectados``.
     # En ``simular`` es exacto. En tiempo real el emisor no ve qué pasó con cada copia, así
     # que ahí es una cota superior: las tramas distintas que se reenviaron.
 
@@ -467,7 +474,7 @@ def transmitir_simulado(mensaje: bytes, modo: str, metodo: str,
 EPS_NAK = 1e-12   # tolerancia para decidir si un NAK es de una copia vieja (s)
 
 _NOMBRE_VERIFICACION = {"ninguno": "Sin verificación", "vrc": "VRC", "lrc": "LRC",
-                        "checksum": "Checksum", "crc": "CRC"}
+                        "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}
 
 # prioridad de los eventos que ocurren en el mismo instante
 _LLEGA_DATOS, _LLEGA_RESPUESTA, _TEMPORIZADOR, _FIN_TX = range(4)
@@ -544,6 +551,7 @@ class _Simulador:
         self.t = 0.0                                     # instante del evento en curso
         self.t_fin = 0.0                                 # cuándo terminó (o se cayó) el envío
         self.afectadas: set[int] = set()                 # tramas con una copia dañada o perdida
+        self.corregidas_fec: set[int] = set()            # tramas que el propio B corrigió (Hamming)
 
         # emisor (A)
         self.activo = self.total > 0
@@ -583,9 +591,10 @@ class _Simulador:
 
     def _registrar(self, t: float, t_salida: float, direccion: Direccion, tipo: TipoEvento,
                    seq: int, estado: Estado, descripcion: str,
-                   enviada: bytes | None = None, recibida: bytes | None = None) -> None:
+                   enviada: bytes | None = None, recibida: bytes | None = None,
+                   aceptada_con_error: bool = False) -> None:
         self.eventos.append(Evento(t, t_salida, direccion, tipo, seq, estado, descripcion,
-                                   enviada, recibida))
+                                   enviada, recibida, aceptada_con_error))
 
     def _fallar(self, motivo: str) -> None:
         self.error = motivo
@@ -617,10 +626,14 @@ class _Simulador:
         return b"".join(self.partes)
 
     def _contar_corregidas(self) -> int:
-        """Tramas con una copia dañada o perdida que B terminó entregando bien."""
+        """Tramas dañadas o perdidas que B terminó entregando bien.
+
+        Dos vías: el reenvío (``afectadas``; sin retorno no hay) y la corrección del propio
+        receptor (``corregidas_fec``, también en simplex). Se cuenta por trama, no por copia.
+        """
         if self.simplex:
-            return 0          # sin retorno no hay reenvío: nada se corrige
-        return sum(1 for k in self.afectadas
+            return len(self.corregidas_fec)   # simplex acepta todo lo que lee: ya van bien
+        return sum(1 for k in self.afectadas | self.corregidas_fec
                    if k < len(self.partes) and self.partes[k] == self.frag[k])
 
     def escenario(self) -> Escenario:
@@ -733,14 +746,22 @@ class _Simulador:
             self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, Estado.PERDIDA,
                             "Perdida en el canal" + sin, enviada, None)
             return
-        trama = leer_trama(recibida, self.metodo)
-        if trama is None:
+        lectura = leer_trama_detalle(recibida, self.metodo)
+        if lectura is None:
             self.stats.errores_detectados += 1
             accion = self._nak_por_danada()
             sin = "se descarta (sin retorno)" if self.simplex else accion
             self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, Estado.DANADA,
                             f"{self._nombre} incorrecto, {sin}", enviada, recibida)
             return
+        trama = lectura.trama
+        if lectura.corregidos:
+            self.stats.errores_detectados += 1      # el CHECK no coincidió, aunque se corrigió
+        # ¿la corrección dejó exactamente la trama que salió de A?
+        reparada = (lectura.corregidos > 0 and
+                    armar_trama(trama.seq, trama.tipo, trama.datos, self.metodo) == enviada)
+        if reparada and self._pendiente(k):
+            self.corregidas_fec.add(k)
         if self.simplex:
             estado, accion = self._aceptar_simplex(trama)
         elif self.selectivo:
@@ -748,13 +769,26 @@ class _Simulador:
         else:
             estado, accion = self._aceptar_en_orden(trama, k)
         danada = recibida != enviada
-        if danada:
+        aceptada = estado is Estado.OK         # B se la quedó (no la descartó por duplicada...)
+        con_error = False
+        if danada and reparada:
+            # llegó con bits invertidos y se corrigió: sigue el estado de la aceptación (OK)
+            n = distancia_hamming(enviada, recibida)
+            previo = "Reenvío recibido, llegó" if reenvio else "Llegó"
+            desc = (f"{previo} con {n} bit{'s' if n != 1 else ''} "
+                    f"invertido{'s' if n != 1 else ''} y {self._nombre} la corrigió, {accion}")
+        elif danada:
             estado = Estado.DANADA
-            desc = f"Dañada y {self._nombre} no la detectó, {accion}"
+            con_error = aceptada               # B aceptó una trama que no es la que salió de A
+            if lectura.corregidos:
+                desc = f"Dañada y {self._nombre} la corrigió mal, {accion}"
+            else:
+                desc = f"Dañada y {self._nombre} no la detectó, {accion}"
         else:
             previo = "Reenvío recibido, " if reenvio else ""
             desc = f"{previo}{self._nombre} correcto, {accion}"
-        self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, estado, desc, enviada, recibida)
+        self._registrar(t, s, Direccion.A_B, TipoEvento.DATOS, k, estado, desc, enviada, recibida,
+                        con_error)
 
     def _nak_por_danada(self) -> str:
         """Una trama dañada no tiene SEQ confiable: B pide la que espera."""
@@ -827,14 +861,25 @@ class _Simulador:
                      else f"ACK de la {seq}")
         else:
             texto = f"NAK: B pide la {seq}"
-        leida = leer_trama(recibida, self.metodo) if recibida is not None else None
+        lectura = leer_trama_detalle(recibida, self.metodo) if recibida is not None else None
+        leida = lectura.trama if lectura is not None else None
         if recibida is None:
             estado, desc = Estado.PERDIDA, f"{nombre} perdido en el canal"
         elif leida is None:
             self.stats.respuestas_danadas += 1
             estado, desc = Estado.DANADA, f"{nombre} dañado, {self._nombre} incorrecto: A lo descarta"
         elif recibida != enviada:
-            estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} no lo detectó"
+            reparada = (lectura.corregidos > 0 and
+                        armar_trama(leida.seq, leida.tipo, leida.datos, self.metodo) == enviada)
+            if reparada:
+                n = distancia_hamming(enviada, recibida)
+                estado = Estado.OK
+                desc = (f"{nombre} llegó con {n} bit{'s' if n != 1 else ''} "
+                        f"invertido{'s' if n != 1 else ''} y {self._nombre} lo corrigió")
+            elif lectura.corregidos:
+                estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} lo corrigió mal"
+            else:
+                estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} no lo detectó"
         else:
             estado, desc = Estado.OK, texto
         self._registrar(t, s, Direccion.B_A, tipo_ev, seq, estado, desc)

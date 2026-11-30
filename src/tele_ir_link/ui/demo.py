@@ -66,7 +66,7 @@ VENTANA_DEMO = 4
 FRAGMENTO_DEMO = 12
 DETECCION_DEMO = "crc"
 ETIQUETA_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                  "checksum": "Checksum", "crc": "CRC"}   # igual que enlace.NOMBRES_CHECK
+                  "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}   # igual que enlace.NOMBRES_CHECK
 
 # (seq, estado) en orden de salida, ranuras seguidas: 3 dañada, 4 perdida, 5 descartada
 ENVIOS_DEMO = [(0, "ok"), (1, "ok"), (2, "ok"), (3, "danada"), (4, "perdida"),
