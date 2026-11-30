@@ -9,6 +9,8 @@
 # par2 revisa las posiciones 2, 3, 6, 7
 # par4 revisa las posiciones 4, 5, 6, 7
 
+from __future__ import annotations
+
 
 def codificar(nibble):
     # nibble = número de 4 bits (de 0 a 15)
@@ -88,3 +90,94 @@ def distancia_minima() -> int:
             if distancia < minima:
                 minima = distancia
     return minima
+
+
+# ---------------------------------------------------------------------------
+# Hamming aplicado a tramas
+#
+# Idea: los datos viajan tal cual y el CHECK lleva solo los bits de paridad.
+# Cada byte se parte en 2 nibbles; cada nibble genera 3 bits de paridad
+# (p1, p2, p4), o sea 6 bits por byte. Los bits de paridad de todo el
+# contenido se empacan de corrido (primero el nibble alto de cada byte) y el
+# último byte del CHECK se rellena con ceros.
+#
+# Con el CHECK de 6 bits por byte, el receptor puede reconstruir cada
+# palabra de 7 bits (datos recibidos + paridad recibida) y corregir 1 error
+# por bloque, esté en los datos o en la propia paridad.
+# ---------------------------------------------------------------------------
+
+_BITS_PARIDAD_POR_BYTE = 6
+
+
+def _paridad_de_nibble(nibble: int) -> int:
+    """Los 3 bits de paridad de un nibble, empacados como p1 p2 p4."""
+    codigo = codificar(nibble)
+    p1, p2, p4 = (codigo >> 6) & 1, (codigo >> 5) & 1, (codigo >> 3) & 1
+    return (p1 << 2) | (p2 << 1) | p4
+
+
+_TABLA_PARIDAD = tuple(_paridad_de_nibble(n) for n in range(16))
+
+
+def _armar_codigo(nibble: int, paridad: int) -> int:
+    """Reconstruye la palabra de 7 bits (p1 p2 d1 p4 d2 d3 d4)."""
+    p1, p2, p4 = (paridad >> 2) & 1, (paridad >> 1) & 1, paridad & 1
+    return (p1 << 6) | (p2 << 5) | ((nibble & 0b1000) << 1) | (p4 << 3) | (nibble & 0b0111)
+
+
+def tamano_check_hamming(n_contenido: int) -> int:
+    """Bytes de CHECK para un contenido de n bytes: ceil(6 * n / 8)."""
+    if n_contenido < 0:
+        raise ValueError("n_contenido no puede ser negativo")
+    return (_BITS_PARIDAD_POR_BYTE * n_contenido + 7) // 8
+
+
+def paridad_hamming(contenido: bytes) -> bytes:
+    """CHECK de Hamming: solo los bits de paridad de cada nibble, empacados."""
+    acumulado = 0
+    for byte in contenido:
+        acumulado = (acumulado << 6) | (_TABLA_PARIDAD[byte >> 4] << 3) | _TABLA_PARIDAD[byte & 0xF]
+    tamano = tamano_check_hamming(len(contenido))
+    relleno = tamano * 8 - _BITS_PARIDAD_POR_BYTE * len(contenido)
+    return (acumulado << relleno).to_bytes(tamano, "big")
+
+
+def corregir_hamming_detalle(contenido: bytes, check: bytes) -> tuple[bytes, int] | None:
+    """Corrige el contenido con el CHECK recibido.
+
+    Devuelve (contenido_corregido, bloques_corregidos), o None si el CHECK no
+    tiene el tamaño esperado o sus bits de relleno no son cero (en esos casos
+    la trama está dañada de una forma que Hamming sí puede notar).
+
+    Límite del código (distancia mínima 3): con 1 error por bloque de 7 bits
+    corrige; con 2 errores en el mismo bloque "corrige" al lugar equivocado y
+    el resultado sale mal sin que nadie lo note.
+    """
+    n = len(contenido)
+    tamano = tamano_check_hamming(n)
+    if len(check) != tamano:
+        return None
+
+    relleno = tamano * 8 - _BITS_PARIDAD_POR_BYTE * n
+    valor = int.from_bytes(check, "big")
+    if valor & ((1 << relleno) - 1):
+        return None
+    valor >>= relleno
+
+    corregido = bytearray()
+    bloques_corregidos = 0
+    for i, byte in enumerate(contenido):
+        grupo = (valor >> (_BITS_PARIDAD_POR_BYTE * (n - 1 - i))) & 0x3F
+        nibbles = []
+        for nibble, paridad in ((byte >> 4, grupo >> 3), (byte & 0xF, grupo & 0b111)):
+            datos, posicion_error = decodificar(_armar_codigo(nibble, paridad))
+            bloques_corregidos += posicion_error != 0
+            nibbles.append(datos)
+        corregido.append((nibbles[0] << 4) | nibbles[1])
+    return bytes(corregido), bloques_corregidos
+
+
+def corregir_hamming(contenido: bytes, check: bytes) -> bytes | None:
+    """Contenido corregido, o None si no se puede (ver corregir_hamming_detalle)."""
+    resultado = corregir_hamming_detalle(contenido, check)
+    return None if resultado is None else resultado[0]
