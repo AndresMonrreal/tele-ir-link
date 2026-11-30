@@ -24,6 +24,7 @@ class Columna(tk.Frame):
         self.al_cambiar = al_cambiar
         self._construyendo = True
 
+        self.v_etiqueta_perdida = tk.StringVar(value=P.ETIQUETA_PERDIDA)
         self.v_medio = tk.StringVar(value=next(iter(MEDIOS.values())).nombre)
         self.v_ruido = tk.StringVar(value=P.RUIDO_DEFECTO.capitalize())
         self.v_deteccion = tk.StringVar(value=P.NOMBRES_DETECCION[P.DETECCION_DEFECTO])
@@ -98,13 +99,18 @@ class Columna(tk.Frame):
         caja.pack(fill="x", padx=MARGEN, pady=(16, 0))
         tk.Label(caja, text="Calculado para este canal", font=self.f.cuerpo_medio,
                  fg=theme.TINTA, bg=theme.PAPEL, anchor="w").pack(fill="x", padx=10, pady=(10, 4))
-        for clave, texto in (("snr", "Relación S/N"), ("perdida", "Pérdida (atenuación)"),
+        for clave, texto in (("snr", "Relación S/N"), ("perdida", P.ETIQUETA_PERDIDA),
                              ("ber", "Tasa de error (BER)"), ("prop", "Propagación"),
                              ("trans", "Transmisión por trama"), ("a", "a = prop. / transm.")):
             f = tk.Frame(caja, bg=theme.PAPEL)
             f.pack(fill="x", padx=10, pady=1)
-            tk.Label(f, text=texto, font=self.f.etiqueta, fg=theme.TINTA2,
-                     bg=theme.PAPEL).pack(side="left")
+            if clave == "perdida":      # su texto cambia con el medio y puede ocupar dos líneas
+                tk.Label(f, textvariable=self.v_etiqueta_perdida, font=self.f.etiqueta,
+                         fg=theme.TINTA2, bg=theme.PAPEL, justify="left", anchor="w",
+                         wraplength=150).pack(side="left")
+            else:
+                tk.Label(f, text=texto, font=self.f.etiqueta, fg=theme.TINTA2,
+                         bg=theme.PAPEL).pack(side="left")
             tk.Label(f, textvariable=self.v_calc[clave], font=self.f.dato, fg=theme.TINTA,
                      bg=theme.PAPEL).pack(side="right")
         tk.Frame(caja, bg=theme.PAPEL, height=8).pack()
@@ -239,6 +245,7 @@ class Columna(tk.Frame):
                                 P.tamano_trama(p.fragmento, p.deteccion))
         self.v_distancia.set(P.formato_distancia(p.distancia_m))
         self.v_calc["snr"].set(P.formato_db(calc.snr_db))
+        self.v_etiqueta_perdida.set(P.etiqueta_perdida(MEDIOS[p.medio]))
         self.v_calc["perdida"].set(P.formato_db(calc.perdida_db))
         self.v_calc["ber"].set(P.formato_ber(calc.ber))
         self.v_calc["prop"].set(P.formato_tiempo(calc.propagacion_s))

@@ -75,6 +75,20 @@ def limitar_mensaje(texto: str) -> tuple[str, bool]:
     return crudo[:MAX_MENSAJE_BYTES].decode("utf-8", errors="ignore"), True
 
 
+ETIQUETA_PERDIDA = "Pérdida (atenuación)"
+ETIQUETA_PERDIDA_RELATIVA = "Pérdida respecto a la distancia de referencia"
+
+
+def etiqueta_perdida(medio: Medio) -> str:
+    """Cómo se llama la pérdida de este medio en la interfaz.
+
+    En un medio guiado es la atenuación del cable. En uno no guiado ``Medio.perdida_db`` es la
+    pérdida respecto a la distancia de referencia del medio (0 dB hasta ahí), no una atenuación
+    absoluta, y la etiqueta lo dice.
+    """
+    return ETIQUETA_PERDIDA if medio.guiado else ETIQUETA_PERDIDA_RELATIVA
+
+
 def tamano_trama(fragmento: int, deteccion: str) -> int:
     """Bytes de una trama de datos: 7E, SEQ, TIPO, LEN, datos y CHECK (medida con armar_trama)."""
     return len(armar_trama(0, TipoTrama.DATOS, bytes(fragmento), deteccion))
