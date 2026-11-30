@@ -11,13 +11,14 @@ from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.tabs.asincrona_sincrona import PestanaAsincrona
 from tele_ir_link.ui.tabs.comparar import PestanaComparar
 from tele_ir_link.ui.tabs.enlace import PestanaEnlace
+from tele_ir_link.ui.tabs.graficas import PestanaGraficas
 from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
 from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
 PESTANAS: list[tuple[str, str]] = [
     ("Enlace", "Fase 5: simulación real con arq.simular."),
     ("Señal y errores", "Fase 2: osciloscopio, tabla VRC/LRC/CRC/Checksum y Hamming (7,4)."),
-    ("Gráficas", "Fase 6: experimentos.py ya calcula los datos; falta dibujarlos."),
+    ("Gráficas", "Fase 6: atenuación y ruido, calculados con experimentos.py."),
     ("Comparar ARQ", "Fase 5: los tres modos sobre el mismo enlace."),
     ("Asíncrona vs síncrona", "Fase 3: se conectará con transmision.py."),
 ]
@@ -55,10 +56,13 @@ class App(tk.Tk):
         self.paginas["Comparar ARQ"] = self.comparar
         self.asincrona = PestanaAsincrona(self.area, self.fuentes)
         self.paginas["Asíncrona vs síncrona"] = self.asincrona
+        self.graficas = PestanaGraficas(self.area, self.fuentes)
+        self.paginas["Gráficas"] = self.graficas
         if self.parametros is not None:
             self.comparar.actualizar(self.parametros)
             self.senal.actualizar(self.parametros)
             self.asincrona.actualizar(self.parametros)
+            self.graficas.actualizar(self.parametros)
             self.enlace.actualizar(self.parametros)
         self.seleccionar("Enlace")
 
@@ -127,6 +131,7 @@ class App(tk.Tk):
             self.asincrona.actualizar(parametros)
             self.enlace.actualizar(parametros)
             self.comparar.actualizar(parametros)
+            self.graficas.actualizar(parametros)
 
     def _al_resultado_enlace(self, res) -> None:
         """Señal y errores abre, por defecto, la primera trama dañada de este escenario."""
