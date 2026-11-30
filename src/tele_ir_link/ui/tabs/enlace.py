@@ -274,7 +274,12 @@ class PestanaEnlace(PaginaDesplazable):
         k = E.indice_evento(self.esc, self.cursor)
         self.b_ant.habilitar(k > 0)
         self.b_sig.habilitar(k < len(self.esc.eventos))
-        final = "Enlace caído" if self.res is not None and self.res.caido else "Completo"
+        final = "Completo"
+        if self.res is not None and not self.esc.es_demo and self.esc.total:
+            if self.res.caido:
+                final = "Enlace caído"
+            elif not E.veredicto_mensaje(self.esc.mensaje, self.res.recibido)[0]:
+                final = "Completo, con errores"
         self.al_estado("Transmitiendo" if self.rep.reproduciendo else
                        (final if self.rep.progreso >= 1.0 else "En pausa"))
 
@@ -394,8 +399,9 @@ class PestanaEnlace(PaginaDesplazable):
                 s0, tp = sc.marcas(ev.t_salida), sc.marcas(tm.tp)
                 cx = E.x_de_t(s0 + tp + (tf / 2 if ev.estado is not Estado.PERDIDA
                                          else tf / 2 - tp / 2), off)
-                color = {Estado.DANADA: theme.ERROR, Estado.PERDIDA: theme.PERDIDA,
-                         Estado.DESCARTADA: theme.DATOS}[ev.estado]
+                color = (theme.ACK if ev.estado is Estado.OK else
+                         {Estado.DANADA: theme.ERROR, Estado.PERDIDA: theme.PERDIDA,
+                          Estado.DESCARTADA: theme.DATOS}[ev.estado])
                 if E.X_BASE <= cx <= 1104:
                     self._rotulo(cx, 199, texto, "abajo", self.f.etiqueta, color)
 
@@ -572,16 +578,20 @@ class PestanaEnlace(PaginaDesplazable):
         cv.delete("all")
         cv.create_text(0, 12, text="Mensaje fragmentado", anchor="w", fill=theme.TINTA,
                        font=self.f.cuerpo_medio)
-        if self._simplex:                 # B acepta lo que llega bien; no pide nada ni espera
-            tramas, n_bytes = E.recibido_simplex(esc, self.cursor)
-            texto_b = (f"B recibió {tramas} de {esc.total} tramas ({n_bytes} de "
-                       f"{len(esc.mensaje)} bytes).")
-        else:
-            entregados, espera = E.bytes_en_b(esc, self.cursor)
-            texto_b = (f"B ya tiene {entregados} de {len(esc.mensaje)} bytes y espera la "
-                       f"trama {espera}." if espera is not None
-                       else f"B ya tiene los {len(esc.mensaje)} bytes del mensaje.")
-        cv.create_text(0, 105, anchor="w", fill=theme.TINTA2, font=self.f.cuerpo, text=texto_b)
+        # lo que B aceptó, también si llegó alterado sin que nadie lo detectara
+        texto_b = E.texto_receptor(esc, self.cursor, self._simplex)
+        hay_malas = bool(E.con_error(esc, self.cursor))
+        cv.create_text(0, 105, anchor="w", fill=theme.ERROR if hay_malas else theme.TINTA2,
+                       font=self.f.cuerpo, text=texto_b)
+        veredicto = self._veredicto()
+        ancho_ind = 0
+        if veredicto is not None:           # al terminar: ¿llegó correcto el mensaje?
+            correcto, texto_ind = veredicto
+            ancho_ind = self.f.cuerpo_medio.measure(texto_ind) + 20
+            color_ind = theme.ACK if correcto else theme.ERROR
+            cv.create_rectangle(1112 - ancho_ind, 1, 1112, 25, fill=color_ind, outline="")
+            cv.create_text(1112 - ancho_ind / 2, 13, text=texto_ind, fill=theme.PAPEL,
+                           font=self.f.cuerpo_medio)
         estados = E.estados_fragmentos(esc, self.cursor, self._simplex)
         m = max(esc.total, 1)
         gap = 8
@@ -592,13 +602,18 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_line(xa, 36, xa, 30, xb, 30, xb, 36, fill=theme.TINTA, width=1.5)
             ancho_v = self.f.cuerpo_medio.measure("Ventana del emisor")
             izq = self.f.cuerpo_medio.measure("Mensaje fragmentado") + 12     # no pisa el título
-            centro = min(max((xa + xb) / 2, izq + ancho_v / 2), 1112 - ancho_v / 2)
+            centro = min(max((xa + xb) / 2, izq + ancho_v / 2),
+                         1112 - ancho_v / 2 - (ancho_ind + 12 if ancho_ind else 0))
             cv.create_text(centro, 14, text="Ventana del emisor", fill=theme.TINTA,
                            font=self.f.cuerpo_medio)
         for k, estado in enumerate(estados):
             x = k * (cw + gap)
             texto = esc.fragmentos[k].decode("utf-8", "replace")
             if estado == "perdida":
+                cv.create_rectangle(x, 42, x + cw, 94, fill=theme.PAPEL, outline=theme.ERROR,
+                                    width=2)
+                color = theme.ERROR
+            elif estado == E.ENTREGADA_CON_ERROR:      # B la aceptó, pero llegó alterada
                 cv.create_rectangle(x, 42, x + cw, 94, fill=theme.PAPEL, outline=theme.ERROR,
                                     width=2)
                 color = theme.ERROR
@@ -617,10 +632,22 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_text(x + 8, 56, text=str(k), anchor="w", fill=theme.TINTA,
                            font=self.f.etiqueta_medio)
             if cw >= 90:
-                cv.create_text(x + cw - 8, 56, text=estado, anchor="e", fill=color,
+                rotulo = estado
+                if estado == E.ENTREGADA_CON_ERROR and                         self.f.etiqueta.measure(estado) > cw - 40:
+                    rotulo = "con error"             # no cabe completo junto al número
+                cv.create_text(x + cw - 8, 56, text=rotulo, anchor="e", fill=color,
                                font=self.f.etiqueta)
                 cv.create_text(x + 8, 78, text=texto, anchor="w", fill=theme.TINTA,
                                font=self.f.dato)
+
+    def _veredicto(self) -> tuple[bool, str] | None:
+        """(¿correcto?, texto) del mensaje si la reproducción llegó al final; None si no."""
+        res = self.res
+        if res is None or self.esc.es_demo or self.esc.total == 0:
+            return None
+        if self.cursor < self.t_total - E.EPS:
+            return None
+        return E.veredicto_mensaje(self.esc.mensaje, res.recibido, res.caido)
 
     def _dibujar_bitacora(self, k: int) -> None:
         cv, esc = self.cvb, self.esc
@@ -667,6 +694,8 @@ class PestanaEnlace(PaginaDesplazable):
             x_desc = X_DESC
             if ev.tipo is TipoEvento.DATOS and ev.estado is Estado.DANADA:
                 x_desc = self._etiqueta_deteccion(cv, y, E.danada_sin_detectar(esc, ev))
+            elif E.corregida_por_hamming(esc, ev):
+                x_desc = self._pastilla_corregida(cv, y)
             cv.create_text(x_desc, y, text=ev.descripcion, anchor="w", fill=normal,
                            font=self.f.cuerpo_medio if actual else self.f.cuerpo)
 
@@ -682,6 +711,16 @@ class PestanaEnlace(PaginaDesplazable):
                                 outline=theme.ERROR)
         cv.create_text(X_DESC + ancho / 2, y, text=texto, font=self.f.etiqueta_medio,
                        fill=theme.PAPEL if sin_detectar else theme.ERROR)
+        return int(X_DESC + ancho + 8)
+
+    def _pastilla_corregida(self, cv: tk.Canvas, y: float) -> int:
+        """Pastilla "corregida" (el método arregló los bits invertidos); devuelve dónde sigue."""
+        texto = "corregida"
+        ancho = self.f.etiqueta_medio.measure(texto) + 12
+        cv.create_rectangle(X_DESC, y - 9, X_DESC + ancho, y + 9, fill=theme.PAPEL,
+                            outline=theme.ACK)
+        cv.create_text(X_DESC + ancho / 2, y, text=texto, font=self.f.etiqueta_medio,
+                       fill=theme.ACK)
         return int(X_DESC + ancho + 8)
 
     def _clic_bitacora(self, e: tk.Event) -> None:

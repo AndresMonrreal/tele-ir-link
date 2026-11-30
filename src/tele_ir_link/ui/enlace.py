@@ -18,8 +18,10 @@ from tele_ir_link.canal import MEDIOS
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
 from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
 
+ENTREGADA_CON_ERROR = "entregada con error"
+
 NOMBRES_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                 "checksum": "Checksum", "crc": "CRC"}
+                 "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}
 
 # --- geometría del diagrama (coordenadas del Canvas de 1112x270)
 X_BASE = 64
@@ -254,26 +256,40 @@ def entregadas(esc: Escenario, t: float) -> set[int]:
             if e.tipo is TipoEvento.DATOS and e.estado is Estado.OK and e.t <= t + EPS}
 
 
+def con_error(esc: Escenario, t: float) -> list[int]:
+    """Fragmentos que B ya aceptó con el contenido alterado (nadie lo detectó), en orden.
+
+    Son las tramas de DATOS marcadas ``aceptada_con_error`` en el ARQ. Una trama dañada que B
+    descartó (duplicada, fuera de orden) no cuenta: no es lo que B se quedó.
+    """
+    return sorted({e.seq for e in esc.eventos
+                   if e.tipo is TipoEvento.DATOS and e.aceptada_con_error and e.t <= t + EPS})
+
+
 def enviados_hasta(esc: Escenario, t: float) -> list[Evento]:
     return [e for e in esc.eventos if e.tipo is TipoEvento.DATOS and e.t_salida <= t + EPS]
 
 
 def estados_fragmentos(esc: Escenario, t: float, simplex: bool = False) -> list[str]:
-    """'confirmada' | 'en vuelo' | 'sin enviar' para cada fragmento.
+    """'confirmada' | 'en vuelo' | 'sin enviar' | 'entregada con error' para cada fragmento.
 
+    'entregada con error': B aceptó la trama pero su contenido no es el que salió de A (la
+    verificación no lo detectó). Pesa más que 'confirmada': el ACK existe, pero el dato es malo.
     En simplex nadie confirma: 'entregada' (B la aceptó), 'perdida' (llegó dañada, perdida o
     descartada y no hay otra copia que llegue) o 'en vuelo'.
     """
     enviados = {e.seq for e in enviados_hasta(esc, t)}
+    malas = set(con_error(esc, t))
     if simplex:
         buenas = entregadas(esc, t)
         llegadas = {e.seq for e in esc.eventos
                     if e.tipo is TipoEvento.DATOS and e.t <= t + EPS}
-        return ["entregada" if k in buenas else "perdida" if k in llegadas
+        return [ENTREGADA_CON_ERROR if k in malas else "entregada" if k in buenas
+                else "perdida" if k in llegadas
                 else "en vuelo" if k in enviados else "sin enviar" for k in range(esc.total)]
     conf = confirmadas(esc, t)
-    return ["confirmada" if k in conf else "en vuelo" if k in enviados else "sin enviar"
-            for k in range(esc.total)]
+    return [ENTREGADA_CON_ERROR if k in malas else "confirmada" if k in conf
+            else "en vuelo" if k in enviados else "sin enviar" for k in range(esc.total)]
 
 
 def ventana_emisor(esc: Escenario, t: float) -> tuple[int, int]:
@@ -284,20 +300,72 @@ def ventana_emisor(esc: Escenario, t: float) -> tuple[int, int]:
 
 
 def recibido_simplex(esc: Escenario, t: float) -> tuple[int, int]:
-    """(tramas, bytes) que B aceptó hasta ``t`` en un enlace simplex (no hay orden que esperar)."""
-    buenas = entregadas(esc, t)
-    return len(buenas), sum(len(esc.fragmentos[k]) for k in buenas)
+    """(tramas, bytes) que B aceptó hasta ``t`` en un enlace simplex (no hay orden que esperar).
+
+    Cuenta también las aceptadas con error: B se las quedó (ver ``con_error``).
+    """
+    aceptadas = entregadas(esc, t) | set(con_error(esc, t))
+    return len(aceptadas), sum(len(esc.fragmentos[k]) for k in aceptadas)
 
 
 def bytes_en_b(esc: Escenario, t: float) -> tuple[int, int | None]:
-    """(bytes entregados en orden a B, siguiente trama que espera)."""
+    """(bytes entregados en orden a B, siguiente trama que espera).
+
+    Cuenta lo que B aceptó, también si llegó alterado (ver ``con_error``).
+    """
     llegaron = {e.seq for e in esc.eventos
                 if e.tipo is TipoEvento.DATOS and e.estado is Estado.OK and e.t <= t + EPS}
+    llegaron |= set(con_error(esc, t))
     k = 0
     while k in llegaron:
         k += 1
     n = sum(len(f) for f in esc.fragmentos[:k])
     return n, (k if k < esc.total else None)
+
+
+def frase_alteradas(seqs: list[int]) -> str:
+    """"la trama 1 llegó alterada sin detectarse" (en plural si son varias)."""
+    if len(seqs) == 1:
+        return f"la trama {seqs[0]} llegó alterada sin detectarse"
+    if len(seqs) <= 4:
+        lista = ", ".join(str(s) for s in seqs[:-1]) + f" y {seqs[-1]}"
+        return f"las tramas {lista} llegaron alteradas sin detectarse"
+    return f"{len(seqs)} tramas llegaron alteradas sin detectarse"
+
+
+def texto_receptor(esc: Escenario, t: float, simplex: bool = False) -> str:
+    """La línea bajo "Mensaje fragmentado": lo que B aceptó, incluido lo que llegó alterado."""
+    malas = con_error(esc, t)
+    total = len(esc.mensaje)
+    if simplex:
+        tramas, n_bytes = recibido_simplex(esc, t)
+        texto = f"B recibió {tramas} de {esc.total} tramas ({n_bytes} de {total} bytes)"
+    else:
+        entregados, espera = bytes_en_b(esc, t)
+        if espera is None:
+            texto = (f"B recibió {entregados} de {total} bytes" if malas
+                     else f"B ya tiene los {total} bytes del mensaje")
+        else:
+            texto = f"B ya tiene {entregados} de {total} bytes y espera la trama {espera}"
+    if malas:
+        texto += f", pero {frase_alteradas(malas)}"
+    return texto + "."
+
+
+def veredicto_mensaje(mensaje: bytes, recibido: bytes, caido: str | None = None
+                      ) -> tuple[bool, str]:
+    """(¿llegó correcto?, texto del indicador) al terminar la transmisión.
+
+    Compara lo que devolvió ``simular`` con el mensaje original: es la verdad, aunque la
+    verificación no haya detectado un error y el emisor crea que todo salió bien.
+    """
+    if caido:
+        return False, "Mensaje incompleto: el enlace cayó"
+    if recibido == mensaje:
+        return True, "Mensaje correcto"
+    if len(recibido) < len(mensaje):
+        return False, f"Mensaje incompleto: {len(recibido)} de {len(mensaje)} bytes"
+    return False, "Mensaje con errores"
 
 
 @dataclass(frozen=True)
@@ -309,6 +377,7 @@ class Cifras:
     danadas: int
     perdidas: int
     no_detectadas: int = 0     # dañadas cuyo CHECK dio bien: B las aceptó
+    corregidas: int = 0        # llegaron con bits invertidos y el método las corrigió (Hamming)
 
     @property
     def eficiencia(self) -> float:
@@ -325,6 +394,18 @@ def danada_sin_detectar(esc: Escenario, ev: Evento) -> bool:
             and ev.recibida is not None and leer_trama(ev.recibida, esc.deteccion) is not None)
 
 
+def corregida_por_hamming(esc: Escenario, ev: Evento) -> bool:
+    """Una trama de DATOS que llegó con bits invertidos y el método la corrigió.
+
+    No tiene Estado propio: B la aceptó (no es ``DANADA``) pero lo recibido no es igual a lo
+    enviado, y eso solo pasa si el método corrige. Si la corrección falla, la trama es
+    ``DANADA`` ("no detectada"), no esto.
+    """
+    return (ev.tipo is TipoEvento.DATOS and ev.estado is not Estado.DANADA
+            and ev.enviada is not None and ev.recibida is not None
+            and ev.recibida != ev.enviada)
+
+
 def cifras(esc: Escenario, t: float, simplex: bool = False) -> Cifras:
     rep = retransmisiones(esc)
     ocurridos = [e for e in esc.eventos if e.t <= t + EPS]
@@ -336,7 +417,8 @@ def cifras(esc: Escenario, t: float, simplex: bool = False) -> Cifras:
         retrans=sum(1 for i in enviados if i in rep),
         danadas=sum(1 for e in ocurridos if e.estado is Estado.DANADA),
         perdidas=sum(1 for e in ocurridos if e.estado is Estado.PERDIDA),
-        no_detectadas=sum(1 for e in ocurridos if danada_sin_detectar(esc, e)))
+        no_detectadas=sum(1 for e in ocurridos if danada_sin_detectar(esc, e)),
+        corregidas=sum(1 for e in ocurridos if corregida_por_hamming(esc, e)))
 
 
 def texto_errores(c: Cifras) -> str:
@@ -348,6 +430,8 @@ def texto_errores(c: Cifras) -> str:
         partes.append(texto)
     if c.perdidas:
         partes.append(f"{c.perdidas} perdida{'s' if c.perdidas != 1 else ''}")
+    if c.corregidas:
+        partes.append(f"{c.corregidas} corregida{'s' if c.corregidas != 1 else ''}")
     return "Errores: " + (" y ".join(partes) if partes else "ninguno")
 
 
@@ -393,6 +477,8 @@ def etiqueta_anotacion(esc: Escenario, e: Evento, deteccion_nombre: str) -> str 
         if esc.deteccion == "ninguno":
             return "formato inválido"
         return f"{deteccion_nombre} no coincide"
+    if e.estado is Estado.OK and corregida_por_hamming(esc, e):
+        return "corregida"
     return {Estado.PERDIDA: "perdida", Estado.DESCARTADA: "descartada"}.get(e.estado)
 
 
@@ -416,19 +502,21 @@ def evento_para_senal(esc: Escenario, k: int) -> int | None:
                   and esc.eventos[i].recibida is not None]
     if not candidatos:
         return None
-    dañados = [i for i in candidatos if esc.eventos[i].estado is Estado.DANADA]
+    dañados = [i for i in candidatos if esc.eventos[i].estado is Estado.DANADA
+               or corregida_por_hamming(esc, esc.eventos[i])]
     return dañados[0] if dañados else candidatos[-1]
 
 
 def indice_senal_inicial(esc: Escenario) -> int | None:
-    """Envío de DATOS que "Señal y errores" muestra al abrirse: el primero dañado.
+    """Envío de DATOS que "Señal y errores" muestra al abrirse: el primero dañado o corregido.
 
-    Si ninguno llegó dañado, el primero que llegó (con bytes enviados y recibidos); None si no
+    Si ninguno llegó dañado ni corregido, el primero que llegó (con bytes enviados y recibidos); None si no
     hay ninguno (mensaje vacío o todo perdido).
     """
     llegadas = [i for i, e in enumerate(esc.eventos)
                 if e.tipo is TipoEvento.DATOS and e.recibida is not None]
-    danadas = [i for i in llegadas if esc.eventos[i].estado is Estado.DANADA]
+    danadas = [i for i in llegadas if esc.eventos[i].estado is Estado.DANADA
+               or corregida_por_hamming(esc, esc.eventos[i])]
     return (danadas or llegadas or [None])[0]
 
 

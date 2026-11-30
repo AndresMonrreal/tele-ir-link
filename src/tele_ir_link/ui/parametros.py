@@ -19,6 +19,7 @@ NOMBRES_ARQ: dict[str, str] = {
 }
 NOMBRES_DETECCION: dict[str, str] = {
     "ninguno": "Ninguna", "vrc": "VRC", "lrc": "LRC", "checksum": "Checksum", "crc": "CRC-16",
+    "hamming": "Hamming",
 }
 RUIDO_DEFECTO = "medio"
 ARQ_DEFECTO = "retroceda_n"

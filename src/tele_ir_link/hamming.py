@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 
 def codificar(nibble):
     # nibble = número de 4 bits (de 0 a 15)
@@ -181,3 +183,53 @@ def corregir_hamming(contenido: bytes, check: bytes) -> bytes | None:
     """Contenido corregido, o None si no se puede (ver corregir_hamming_detalle)."""
     resultado = corregir_hamming_detalle(contenido, check)
     return None if resultado is None else resultado[0]
+
+
+# ---------------------------------------------------------------------------
+# Detalle por bloque (para mostrar la corrección en la interfaz)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class BloqueHamming:
+    """Un bloque de 7 bits (un nibble del contenido más sus 3 bits de paridad)."""
+
+    indice: int                # 0 = nibble alto del primer byte; 1 = su nibble bajo; ...
+    byte: int                  # índice del byte del contenido al que pertenece
+    alto: bool                 # True si es el nibble alto del byte
+    recibido: tuple[int, ...]  # 7 bits p1 p2 d1 p4 d2 d3 d4, tal como llegaron
+    sindrome: int              # 0 = sin error; 1 a 7 = posición que Hamming corrige
+    corregido: tuple[int, ...] # los 7 bits después de corregir
+    datos: int                 # el nibble corregido
+
+
+def bloques_hamming(contenido: bytes, check: bytes) -> list[BloqueHamming] | None:
+    """Un BloqueHamming por nibble del contenido, con su síndrome y su corrección.
+
+    Usa los mismos bloques que corregir_hamming_detalle. Devuelve None si el CHECK no
+    tiene el tamaño esperado o sus bits de relleno no son cero.
+    """
+    n = len(contenido)
+    tamano = tamano_check_hamming(n)
+    if len(check) != tamano:
+        return None
+    relleno = tamano * 8 - _BITS_PARIDAD_POR_BYTE * n
+    valor = int.from_bytes(check, "big")
+    if valor & ((1 << relleno) - 1):
+        return None
+    valor >>= relleno
+
+    bloques = []
+    for i, byte in enumerate(contenido):
+        grupo = (valor >> (_BITS_PARIDAD_POR_BYTE * (n - 1 - i))) & 0x3F
+        for alto, nibble, paridad in ((True, byte >> 4, grupo >> 3),
+                                      (False, byte & 0xF, grupo & 0b111)):
+            codigo = _armar_codigo(nibble, paridad)
+            datos, sindrome = decodificar(codigo)
+            corregido = codigo ^ (1 << (7 - sindrome)) if sindrome else codigo
+            bloques.append(BloqueHamming(
+                indice=2 * i + (0 if alto else 1), byte=i, alto=alto,
+                recibido=tuple(int(c) for c in format(codigo, "07b")),
+                sindrome=sindrome,
+                corregido=tuple(int(c) for c in format(corregido, "07b")),
+                datos=datos))
+    return bloques

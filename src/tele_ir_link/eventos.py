@@ -63,6 +63,10 @@ class Evento:
     descripcion: str            # frase corta para la bitácora
     enviada: bytes | None = None    # trama de DATOS tal como salió de A
     recibida: bytes | None = None   # trama de DATOS tal como llegó a B (None si se perdió)
+    # Solo DATOS: B la aceptó (la verificación no la detectó, o Hamming la corrigió mal) y su
+    # contenido no es el que salió de A. Su ``estado`` sigue siendo DANADA; este campo dice que,
+    # además, B se la quedó. Una trama dañada que B descartó (fuera de orden) no lo lleva.
+    aceptada_con_error: bool = False
 
     def __post_init__(self) -> None:
         if self.tipo is TipoEvento.TEMPORIZADOR:
@@ -74,6 +78,8 @@ class Evento:
                 raise ValueError("Un temporizador no lleva bytes")
             if self.estado is not Estado.OK:
                 raise ValueError("Un temporizador usa Estado.OK: el estado no aplica")
+        if self.aceptada_con_error and self.tipo is not TipoEvento.DATOS:
+            raise ValueError("Solo una trama de DATOS puede ser aceptada con error")
 
 
 @dataclass

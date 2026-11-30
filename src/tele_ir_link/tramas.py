@@ -6,7 +6,7 @@ from functools import reduce
 from operator import xor
 from typing import Callable
 
-from tele_ir_link import deteccion
+from tele_ir_link import deteccion, hamming
 
 INICIO = 0x7E
 TAM_ENCABEZADO = 4
@@ -33,6 +33,9 @@ class Metodo:
     """
     tamano_check: Callable[[int], int]
     calcular: Callable[[bytes], int]
+    # Solo los métodos que corrigen (Hamming). Recibe (contenido, check recibido) y devuelve
+    # (contenido corregido, bloques corregidos), o None si no se puede. None: solo detecta.
+    corregir: Callable[[bytes, bytes], tuple[bytes, int] | None] | None = None
 
 def _fijo(n_bytes: int ) -> Callable[[int], int]:
     """CHECK de tamaño fijo, sin importar el largo del contenido."""
@@ -61,6 +64,10 @@ METODOS: dict[str, Metodo] = {
     "lrc": Metodo(_fijo(1), lambda contenido: deteccion.lrc(contenido)),
     "checksum": Metodo(_fijo(1), lambda contenido: deteccion.checksum(contenido)),
     "crc": Metodo(_fijo(2), lambda contenido: deteccion.crc(contenido, POLINOMIO_CRC16)),
+    # los datos viajan igual y el CHECK lleva solo la paridad de Hamming(7,4): 6 bits por byte
+    "hamming": Metodo(hamming.tamano_check_hamming,
+                      lambda contenido: int.from_bytes(hamming.paridad_hamming(contenido), "big"),
+                      hamming.corregir_hamming_detalle),
 }
 
 def _obtener_metodo(metodo: str) -> Metodo:
@@ -79,7 +86,18 @@ def armar_trama(seq: int, tipo: TipoTrama, datos: bytes, metodos: str) -> bytes:
     check = m.calcular(contenido).to_bytes(m.tamano_check(len(contenido)), "big")
     return bytes([INICIO]) + contenido + check
 
-def leer_trama(crudo: bytes, metodo:str) -> Trama | None:
+@dataclass(frozen=True)
+class Lectura:
+    """Una trama aceptada y cuántos bloques tuvo que corregir el método (0 si llegó íntegra)."""
+    trama: Trama
+    corregidos: int = 0
+
+def leer_trama_detalle(crudo: bytes, metodo: str) -> Lectura | None:
+    """Como leer_trama, pero dice si la trama se aceptó después de corregirla.
+
+    Si el CHECK no coincide y el método puede corregir (Hamming), intenta corregir antes de
+    descartar. Un LEN distinto después de corregir invalida la corrección.
+    """
     m = _obtener_metodo(metodo)
 
     if len(crudo) < TAM_ENCABEZADO or crudo[0] != INICIO:
@@ -93,17 +111,25 @@ def leer_trama(crudo: bytes, metodo:str) -> Trama | None:
         return None
 
     contenido = crudo[1 : TAM_ENCABEZADO + largo]
-    check_recibido = int.from_bytes(crudo[TAM_ENCABEZADO + largo :], "big")
-    if m.calcular(contenido) != check_recibido:
-        return None
+    check = crudo[TAM_ENCABEZADO + largo :]
+    corregidos = 0
+    if m.calcular(contenido) != int.from_bytes(check, "big"):
+        if m.corregir is None:
+            return None
+        resultado = m.corregir(contenido, check)
+        if resultado is None:
+            return None
+        contenido, corregidos = resultado
+        if contenido[2] != largo:       # la corrección tocó el LEN: no se puede confiar
+            return None
 
     try:
-        tipo = TipoTrama(crudo[2])
+        tipo = TipoTrama(contenido[1])
     except ValueError:
         return None
 
-    return Trama(
-        seq=crudo[1],
-        tipo=tipo,
-        datos=crudo[TAM_ENCABEZADO : TAM_ENCABEZADO + largo],
-    )
+    return Lectura(Trama(seq=contenido[0], tipo=tipo, datos=contenido[3:]), corregidos)
+
+def leer_trama(crudo: bytes, metodo:str) -> Trama | None:
+    lectura = leer_trama_detalle(crudo, metodo)
+    return None if lectura is None else lectura.trama
