@@ -468,7 +468,7 @@ def test_etiqueta_de_la_perdida_segun_el_medio(clave):
     esperada = (P.ETIQUETA_PERDIDA if m.guiado else P.ETIQUETA_PERDIDA_RELATIVA)
     assert P.etiqueta_perdida(m) == esperada
     assert P.ETIQUETA_PERDIDA == "Pérdida (atenuación)"
-    assert P.ETIQUETA_PERDIDA_RELATIVA == "Pérdida respecto a la distancia típica"
+    assert P.ETIQUETA_PERDIDA_RELATIVA == "Pérdida respecto a la distancia de referencia"
 
 
 @pytest.mark.parametrize("clave", list(MEDIOS))

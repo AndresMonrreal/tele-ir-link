@@ -76,7 +76,7 @@ def limitar_mensaje(texto: str) -> tuple[str, bool]:
 
 
 ETIQUETA_PERDIDA = "Pérdida (atenuación)"
-ETIQUETA_PERDIDA_RELATIVA = "Pérdida respecto a la distancia típica"
+ETIQUETA_PERDIDA_RELATIVA = "Pérdida respecto a la distancia de referencia"
 
 
 def etiqueta_perdida(medio: Medio) -> str:
