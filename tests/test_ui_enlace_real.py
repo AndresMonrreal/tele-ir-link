@@ -386,13 +386,14 @@ def test_la_pestana_senal_avisa_cuando_el_seq_no_coincide(app):
     _, _, esc = simular(mensaje, "retroceda_n", "crc", ConfigRuido(), 1, tam_fragmento=1,
                         ventana=8, medio="fibra_multimodo")
     i = next(i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.DATOS and e.seq == 300)
-    app.senal.mostrar_escena(E.escena_de_evento(esc, i))
-    app.senal.rep.cancelar()
-    assert "módulo 256" in app.senal.v_seq.get() and app.senal.aviso_seq.winfo_manager()
+    app.abrir_senal(E.escena_de_evento(esc, i))
+    app.ruido.rep.cancelar()
+    barra = app.ruido.barra
+    assert "módulo 256" in barra.v_seq.get() and barra.aviso_seq.winfo_manager()
     i = next(i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.DATOS and e.seq == 3)
-    app.senal.mostrar_escena(E.escena_de_evento(esc, i))
-    app.senal.rep.cancelar()
-    assert app.senal.v_seq.get() == "" and not app.senal.aviso_seq.winfo_manager()
+    app.abrir_senal(E.escena_de_evento(esc, i))
+    app.ruido.rep.cancelar()
+    assert barra.v_seq.get() == "" and not barra.aviso_seq.winfo_manager()
 
 
 # --------------------------------------------------------------------- simulacion.py

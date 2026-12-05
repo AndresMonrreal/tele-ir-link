@@ -108,9 +108,9 @@ def test_ventana_se_construye_si_hay_pantalla(app):
 
 
 def test_pestana_senal_pausar_congela_y_cubre_los_dos_ruidos(app, reloj, paso, usar_reloj):
-    app.seleccionar("Señal y errores")
+    app.seleccionar("Ruido")
     app.update()
-    pg = app.senal
+    pg = app.ruido
     usar_reloj(pg)
     pg._reiniciar()
     pg.rep.cancelar()
@@ -142,30 +142,30 @@ def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app, poner_demo)
     assert pg._link == 6
     pg._clic_bitacora(type("E", (), {"x": 1100, "y": 10})())
     app.update()
-    assert app.pestana == "Señal y errores"
-    e = app.senal.escena
+    assert app.pestana == "Ruido"
+    e = app.ruido.escena
     assert e.seq == 3 and e.evento == (7, 20) and len(e.volteados) == 8
-    assert app.senal.v_titulo.get() == "Señal de la trama 3"
-    assert app.senal.v_evento.get() == "Evento 7 de 20"
-    app.columna._emitir()                                       # un cambio de la columna
-    assert app.senal._fija is None                              # vuelve a la escena normal
+    assert app.ruido.v_titulo.get() == "Señal de la trama 3"
+    assert app.ruido.v_evento.get() == "Evento 7 de 20"
+    app.columna.v_ruido.set("Alto")                             # otra simulación
+    app.columna._emitir()
+    app.enlace.esperar_simulacion()
+    assert app.seleccion.original in app.seleccion.escenas      # vuelve a la escena normal
 
 
-def test_senal_y_errores_usa_distancia_hamming_si_existe(app, monkeypatch):
+def test_la_pestana_hamming_usa_distancia_hamming_si_existe(app, monkeypatch):
     from tele_ir_link import hamming
-    app.seleccionar("Señal y errores")
-    app.senal.fijar_defecto(demo.escena_demo(app.columna.parametros()))   # 8 bits invertidos
+    app.seleccionar("Hamming")
+    app.seleccion.abrir(demo.escena_demo(app.columna.parametros()))      # 8 bits invertidos
     monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
-    app.senal._aplicar()
-    app.senal.rep.cancelar()
+    app.hamming.dibujar("trama")
     app.update()
-    assert "Pendiente" == app.senal.insignia_ham.cget("text")
-    assert app.senal.insignia_ham.winfo_ismapped()
+    assert "Pendiente" == app.hamming.insignia_ham.cget("text")
+    assert app.hamming.insignia_ham.winfo_ismapped()
     monkeypatch.setattr(hamming, "distancia_hamming",
                         lambda a, b: sum((x ^ y).bit_count() for x, y in zip(a, b)),
                         raising=False)
-    app.senal._aplicar()
-    app.senal.rep.cancelar()
+    app.hamming.dibujar("trama")
     app.update()
-    assert "8 bits" in app.senal.v_ham_titulo.get()
-    assert not app.senal.insignia_ham.winfo_ismapped()
+    assert "8 bits" in app.hamming.v_ham_titulo.get()
+    assert not app.hamming.insignia_ham.winfo_ismapped()

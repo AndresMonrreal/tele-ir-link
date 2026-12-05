@@ -486,7 +486,7 @@ def texto_retroceso(esc: Escenario, seq: int) -> str:
     return f"A retrocede a la {seq}" if esc.modo == "retroceda_n" else f"A reenvía la {seq}"
 
 
-# --- enlace a "Señal y errores"
+# --- enlace a las pestañas de la trama (Ruido, Detección y Hamming)
 
 def evento_para_senal(esc: Escenario, k: int) -> int | None:
     """Índice (en la lista) del envío de DATOS cuya señal se abre desde el evento ``k``.
@@ -508,7 +508,7 @@ def evento_para_senal(esc: Escenario, k: int) -> int | None:
 
 
 def indice_senal_inicial(esc: Escenario) -> int | None:
-    """Envío de DATOS que "Señal y errores" muestra al abrirse: el primero dañado o corregido.
+    """Envío de DATOS que se elige por defecto: el primero dañado o corregido.
 
     Si ninguno llegó dañado ni corregido, el primero que llegó (con bytes enviados y recibidos); None si no
     hay ninguno (mensaje vacío o todo perdido).
@@ -520,12 +520,19 @@ def indice_senal_inicial(esc: Escenario) -> int | None:
     return (danadas or llegadas or [None])[0]
 
 
-def escena_de_evento(esc: Escenario, i: int):
-    """EscenaTrama (para "Señal y errores") del envío de DATOS número ``i`` de la lista."""
+def escenas_de(esc: Escenario) -> list:
+    """Las EscenaTrama de todos los envíos de DATOS que llegaron a B, en orden."""
+    repetidos = retransmisiones(esc)
+    return [escena_de_evento(esc, i, repetidos) for i, e in enumerate(esc.eventos)
+            if e.tipo is TipoEvento.DATOS and e.enviada is not None and e.recibida is not None]
+
+
+def escena_de_evento(esc: Escenario, i: int, repetidos: set[int] | None = None):
+    """EscenaTrama del envío de DATOS número ``i`` de la lista."""
     from tele_ir_link.ui.escena import EscenaTrama
 
     e = esc.eventos[i]
     return EscenaTrama(
         seq=e.seq, metodo=esc.deteccion, enviada=e.enviada, recibida=e.recibida,
-        medio=esc.medio, t_salida_s=e.t_salida, primer_envio=i not in retransmisiones(esc),
+        medio=esc.medio, t_salida_s=e.t_salida, primer_envio=i not in (retransmisiones(esc) if repetidos is None else repetidos),
         distancia_m=esc.distancia_m, evento=(i + 1, len(esc.eventos)))

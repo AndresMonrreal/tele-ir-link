@@ -110,25 +110,24 @@ def test_senal_y_errores_abre_la_primera_danada_del_enlace_y_no_la_demo(app):
     esc = app.enlace.esc
     i = E.indice_senal_inicial(esc)
     assert i is not None
-    escena = app.senal.escena
+    escena = app.ruido.escena
     assert escena is not None and escena.evento == (i + 1, len(esc.eventos))
     assert escena.enviada == esc.eventos[i].enviada and escena.recibida == esc.eventos[i].recibida
     assert escena.recibida != demo.escena_demo(app.columna.parametros()).recibida
-    assert app.senal.v_evento.get() == f"Evento {i + 1} de {len(esc.eventos)}"
+    assert app.ruido.v_evento.get() == f"Evento {i + 1} de {len(esc.eventos)}"
 
 
 def test_senal_y_errores_sigue_los_cambios_del_enlace(app, cambiar):
     cambiar(medio="infrarrojo", distancia_m=1.0)
     app.enlace.esperar_simulacion()
-    app.senal._aplicar()
     esc = app.enlace.esc
-    assert app.senal.escena.medio == "infrarrojo" == esc.medio
+    assert app.ruido.escena.medio == "infrarrojo" == esc.medio
 
 
 def test_senal_y_errores_sin_tramas_muestra_un_aviso_y_no_falla(app):
     app.enlace.mostrar(simular_parametros(_p(config_ruido=ConfigRuido(prob_perdida=1.0))))
     app.enlace.rep.cancelar()
-    pg = app.senal
+    pg = app.ruido
     assert pg.escena is None and "Ninguna trama llegó" in pg.v_sub.get()
     pg._alternar()
     pg._mover(1)
@@ -148,9 +147,10 @@ def test_abrir_desde_la_bitacora_gana_al_valor_por_defecto(app):
                 if e.tipo is TipoEvento.DATOS and e.recibida is not None
                 and k != E.indice_senal_inicial(esc))
     app.abrir_senal(E.escena_de_evento(esc, otra))
-    assert app.senal.escena.evento[0] == otra + 1
-    app.senal.fijar_defecto(None)               # un valor por defecto nuevo no pisa lo abierto
-    assert app.senal.escena.evento[0] == otra + 1
+    app.ruido.rep.cancelar()
+    assert app.pestana == "Ruido" and app.seleccion.original.evento[0] == otra + 1
+    app._al_resultado_enlace(pg.res)            # la misma simulación no pisa lo abierto
+    assert app.seleccion.original.evento[0] == otra + 1
 
 
 # --------------------------------------------------------------------- rótulos encimados

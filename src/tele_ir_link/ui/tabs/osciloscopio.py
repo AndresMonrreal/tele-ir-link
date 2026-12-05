@@ -1,6 +1,6 @@
 """Osciloscopio reutilizable (señal ilustrativa) y reproductor con after().
 
-Lo usa "Señal y errores" (16 bits, 3 trazas).
+Lo usa la pestaña "Ruido" (16 bits, 3 trazas).
 La lógica de la señal vive en ui/senal.py; aquí solo se dibuja.
 """
 

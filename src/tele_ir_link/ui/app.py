@@ -8,11 +8,14 @@ from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
+from tele_ir_link.ui.seleccion import SeleccionTrama
 from tele_ir_link.ui.tabs.comparar import PestanaComparar
+from tele_ir_link.ui.tabs.deteccion import PestanaDeteccion
 from tele_ir_link.ui.tabs.enlace import PestanaEnlace
-from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
+from tele_ir_link.ui.tabs.hamming import PestanaHamming
+from tele_ir_link.ui.tabs.ruido import PestanaRuido
 
-PESTANAS: tuple[str, ...] = ("Enlace", "Señal y errores", "Comparar ARQ")
+PESTANAS: tuple[str, ...] = ("Ruido", "Detección", "Enlace", "Hamming", "Comparar ARQ")
 
 
 class App(tk.Tk):
@@ -35,17 +38,22 @@ class App(tk.Tk):
         self.area = tk.Frame(self.cuerpo, bg=theme.PAPEL)
         self.area.pack(side="left", fill="both", expand=True)
 
-        self.senal = PestanaSenal(self.area, self.fuentes)
+        self.seleccion = SeleccionTrama()      # la comparten Ruido, Detección y Hamming
+        self.ruido = PestanaRuido(self.area, self.fuentes, self.seleccion)
+        self.deteccion = PestanaDeteccion(self.area, self.fuentes, self.seleccion)
+        self.hamming = PestanaHamming(self.area, self.fuentes, self.seleccion)
         self.enlace = PestanaEnlace(self.area, self.fuentes, self.abrir_senal,
                                     self.v_estado.set, self._al_resultado_enlace)
         self.comparar = PestanaComparar(self.area, self.fuentes)
         self.paginas: dict[str, tk.Frame] = dict(
-            zip(PESTANAS, (self.enlace, self.senal, self.comparar)))
+            zip(PESTANAS, (self.ruido, self.deteccion, self.enlace, self.hamming,
+                           self.comparar)))
         if self.parametros is not None:
             self.comparar.actualizar(self.parametros)
-            self.senal.actualizar(self.parametros)
+            for pagina in (self.ruido, self.deteccion, self.hamming):
+                pagina.actualizar(self.parametros)
             self.enlace.actualizar(self.parametros)
-        self.seleccionar("Enlace")
+        self.seleccionar(PESTANAS[0])
 
     def _ajustar_tamano(self) -> None:
         """1440x960 si cabe; si la pantalla es más chica, se reduce y se centra."""
@@ -106,22 +114,25 @@ class App(tk.Tk):
 
     def _al_cambiar(self, parametros: Parametros) -> None:
         self.parametros = parametros
-        senal = getattr(self, "senal", None)  # aún no existe mientras se arma la columna
-        if senal is not None:
-            senal.actualizar(parametros)
+        if getattr(self, "enlace", None) is not None:   # no existe mientras se arma la columna
+            for pagina in (self.ruido, self.deteccion, self.hamming):
+                pagina.actualizar(parametros)
             self.enlace.actualizar(parametros)
             self.comparar.actualizar(parametros)
 
     def _al_resultado_enlace(self, res) -> None:
-        """Señal y errores abre, por defecto, la primera trama dañada de este escenario."""
+        """Las pestañas de la trama usan las de este escenario; queda la primera dañada."""
         esc = res.escenario
+        escenas = E.escenas_de(esc)
         i = E.indice_senal_inicial(esc)
-        self.senal.fijar_defecto(None if i is None else E.escena_de_evento(esc, i))
+        defecto = next((k for k, e in enumerate(escenas) if i is not None
+                        and e.evento[0] == i + 1), 0)
+        self.seleccion.cargar(escenas, defecto)
 
     def abrir_senal(self, escena) -> None:
-        """Desde la bitácora del Enlace: abre "Señal y errores" en esa trama."""
-        self.senal.mostrar_escena(escena)
-        self.seleccionar("Señal y errores")
+        """Desde la bitácora del Enlace: abre "Ruido" en esa trama."""
+        self.seleccion.abrir(escena)
+        self.seleccionar("Ruido")
 
     def reiniciar(self) -> None:
         """"Reiniciar transmisión": repite el enlace desde el inicio."""

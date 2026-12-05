@@ -27,14 +27,13 @@ def app():
     except tkinter.TclError:
         pytest.skip("sin pantalla")
     a.update()
-    pagina = a.senal
-    if pagina._debounce is not None:      # el redibujado diferido del arranque
-        pagina.after_cancel(pagina._debounce)
-        pagina._debounce = None
-    pagina._aplicar()
-    pagina.rep.cancelar()
     a.enlace.esperar_simulacion()      # la simulación en su hilo, ya terminada
+    a.ruido.rep.cancelar()
     a.enlace.rep.cancelar()
+    a.seleccionar("Enlace")          # la mayoría de las pruebas miran el diagrama
+    a.update()
+    a.enlace.rep.cancelar()
+    a.ruido.rep.cancelar()
     yield a
     a.destroy()
     import gc
