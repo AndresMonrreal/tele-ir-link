@@ -1,4 +1,4 @@
-"""Qué método detecta un error, y el ejemplo de Hamming. Sin Tkinter.
+"""Qué cubre el CHECK, la distancia y el ejemplo de Hamming. Sin Tkinter.
 
 Todo se calcula con deteccion.py, tramas.METODOS y hamming.py.
 """
@@ -7,21 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tele_ir_link import deteccion, hamming
+from tele_ir_link import hamming
 from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
-
-ORDEN = ("vrc", "lrc", "crc")
-NOMBRES = {"vrc": "VRC", "lrc": "LRC", "crc": "CRC-16", "hamming": "Hamming"}
-
-
-@dataclass(frozen=True)
-class FilaMetodo:
-    clave: str
-    nombre: str
-    detecta: bool
-    texto: str
-    en_uso: bool
-
 
 def tam_check(enviada: bytes, metodo: str) -> int:
     """Bytes del CHECK de una trama bien formada (la enviada): puede crecer con los datos.
@@ -38,65 +25,6 @@ def contenido(trama: bytes, metodo: str, tam: int | None = None) -> bytes:
     """
     tam = tam_check(trama, metodo) if tam is None else tam
     return trama[1:len(trama) - tam]
-
-
-def _lista(items: list[str]) -> str:
-    if len(items) <= 1:
-        return "".join(items)
-    return ", ".join(items[:-1]) + " y " + items[-1]
-
-
-def _hex(valor: int, clave: str, n_contenido: int) -> str:
-    return f"{valor:0{2 * METODOS[clave].tamano_check(n_contenido) or 2}X}"
-
-
-def _vrc(env: bytes, rec: bytes) -> tuple[bool, str]:
-    """VRC: paridad par de cada byte (deteccion.vrc), comparada byte a byte."""
-    cambiados = [i for i, (a, b) in enumerate(zip(env, rec)) if a != b]
-    if not cambiados:
-        return False, "Ningún byte cambió: la paridad de cada byte coincide."
-    con_paridad = [i for i in cambiados if deteccion.vrc(env[i]) != deteccion.vrc(rec[i])]
-    if con_paridad:
-        pos = _lista([str(i + 2) for i in con_paridad])  # +1 por la bandera, +1 por base 1
-        return True, f"La paridad cambia en el byte {pos}." if len(con_paridad) == 1 \
-            else f"La paridad cambia en los bytes {pos}."
-    bits = _lista([str((env[i] ^ rec[i]).bit_count()) for i in cambiados])
-    pos = _lista([str(i + 2) for i in cambiados])
-    return False, (f"Cambian {bits} bits en los bytes {pos}: cantidad par, "
-                   "la paridad de cada byte queda igual.")
-
-
-def evaluar_metodos(enviada: bytes, recibida: bytes, en_uso: str) -> list[FilaMetodo]:
-    """Una fila por método (VRC, LRC, CRC) con lo que pasa en esta trama."""
-    tam = tam_check(enviada, en_uso)
-    cont_env = contenido(enviada, en_uso, tam)
-    cont_rec = contenido(recibida, en_uso, tam)
-    n = len(cont_env)
-    campo_rx = int.from_bytes(recibida[len(recibida) - tam:], "big") if tam else None
-    filas = []
-    for clave in ORDEN:
-        usado = clave == en_uso
-        esperado = campo_rx if usado else METODOS[clave].calcular(cont_env)
-        calcula = METODOS[clave].calcular(cont_rec)
-        distinto = esperado != calcula
-        if clave == "vrc":
-            detecta, texto = _vrc(cont_env, cont_rec)
-            detecta = detecta or (usado and distinto)
-        elif clave == "lrc" and not usado:
-            diff = deteccion.lrc(cont_env) ^ deteccion.lrc(cont_rec)
-            detecta = diff != 0
-            texto = (f"XOR de los bytes: el recibido difiere en {diff:02X}." if detecta
-                     else "XOR de los bytes: coincide con el enviado.")
-        else:
-            detecta = distinto
-            if usado:
-                texto = f"Llegó {_hex(esperado, clave, n)} y B calcula {_hex(calcula, clave, n)}."
-            else:
-                texto = f"A calcula {_hex(esperado, clave, n)} y B calcula {_hex(calcula, clave, n)}."
-        if usado:
-            texto = "En uso. " + texto
-        filas.append(FilaMetodo(clave, NOMBRES[clave], detecta, texto, usado))
-    return filas
 
 
 def distancia_hamming(enviada: bytes, recibida: bytes) -> int | None:

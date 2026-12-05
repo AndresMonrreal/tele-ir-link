@@ -47,6 +47,25 @@ class PaginaDesplazable(tk.Frame):
         else:
             self.hsb.pack_forget()
 
+    def ajustar_alto(self, margen: int = 20) -> None:
+        """Da a la página el alto de lo que contiene (para páginas que crecen con la trama)."""
+        self.interior.update_idletasks()
+        alto = margen
+        for hijo in self.interior.pack_slaves():
+            v = hijo.pack_info()["pady"]        # un número, o (arriba, abajo)
+            pady = [int(str(x)) for x in (v if isinstance(v, tuple) else str(v).split())]
+            alto += hijo.winfo_reqheight() + sum(pady) * (2 if len(pady) == 1 else 1)
+        if alto == self._alto:
+            return
+        self._alto = alto
+        self.interior.configure(height=alto)
+        self.lienzo.configure(scrollregion=(0, 0, self._ancho, alto))
+        if 1 < self.lienzo.winfo_height() < alto:
+            self.vsb.pack(side="right", fill="y", before=self.lienzo)
+        else:
+            self.vsb.pack_forget()
+            self.lienzo.yview_moveto(0)
+
     def _rueda(self, e: tk.Event) -> None:
         if not str(e.widget).startswith(str(self)) or self.lienzo.winfo_height() >= self._alto:
             return

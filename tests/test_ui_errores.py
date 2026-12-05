@@ -3,7 +3,7 @@ import pytest
 from tele_ir_link import hamming
 from tele_ir_link.canal import Sentido
 from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
-from tele_ir_link.ui import demo, errores
+from tele_ir_link.ui import demo, errores, redundancia
 from tele_ir_link.ui.parametros import Parametros
 
 
@@ -23,46 +23,23 @@ def test_escena_demo_aplica_el_error_de_la_maqueta():
     assert e.enviada == armar_trama(3, TipoTrama.DATOS, e.enviada[4:16], "crc")
 
 
-def test_tabla_vrc_no_detecta_lrc_y_crc_si():
+def test_resumen_vrc_no_detecta_lrc_y_crc_si():
     e = demo.escena_demo(_params())
-    filas = {f.clave: f for f in errores.evaluar_metodos(e.enviada, e.recibida, "crc")}
+    filas = {f.clave: f for f in redundancia.resumen(e.enviada, e.recibida, "crc")}
     assert list(filas) == ["vrc", "lrc", "crc"]
     assert not filas["vrc"].detecta
-    assert filas["lrc"].detecta and "EE" in filas["lrc"].texto
+    assert filas["lrc"].detecta and         redundancia.tabla_lrc(e.enviada, e.recibida, "crc").columnas_malas == (0, 1, 2, 4, 5, 6)
     assert filas["crc"].detecta and filas["crc"].en_uso
     assert sum(f.en_uso for f in filas.values()) == 1
 
 
-def test_tabla_usa_los_valores_del_repo():
+def test_resumen_usa_los_valores_del_repo():
     e = demo.escena_demo(_params())
     cont_env, cont_rec = e.enviada[1:-2], e.recibida[1:-2]
     crc = METODOS["crc"].calcular
-    filas = {f.clave: f for f in errores.evaluar_metodos(e.enviada, e.recibida, "crc")}
-    assert f"Llegó {crc(cont_env):04X}" in filas["crc"].texto
-    assert f"B calcula {crc(cont_rec):04X}" in filas["crc"].texto
-
-
-@pytest.mark.parametrize("metodo", ["vrc", "lrc", "crc"])
-def test_metodo_en_uso_marcado_y_trama_sin_error(metodo):
-    e = demo.escena_demo(_params(metodo))
-    filas = errores.evaluar_metodos(e.enviada, e.enviada, metodo)
-    assert not any(f.detecta for f in filas)
-    assert [f.clave for f in filas if f.en_uso] == [metodo]
-
-
-def test_en_uso_ninguno_no_marca_filas():
-    e = demo.escena_demo(_params("ninguno"))
-    filas = errores.evaluar_metodos(e.enviada, e.recibida, "ninguno")
-    assert not any(f.en_uso for f in filas)
-    assert filas[1].detecta                       # LRC calculado sobre lo recibido
-
-
-def test_error_en_el_check_lo_detecta_el_metodo_en_uso():
-    enviada = armar_trama(0, TipoTrama.DATOS, b"abcdef", "crc")
-    rec = bytearray(enviada)
-    rec[-1] ^= 0x01
-    filas = {f.clave: f for f in errores.evaluar_metodos(enviada, bytes(rec), "crc")}
-    assert filas["crc"].detecta
+    filas = {f.clave: f for f in redundancia.resumen(e.enviada, e.recibida, "crc")}
+    assert f"llegó {crc(cont_env):04X}" in filas["crc"].porque
+    assert f"B calcula {crc(cont_rec):04X}" in filas["crc"].porque
 
 
 def test_distancia_de_hamming_pendiente_si_la_funcion_falta(monkeypatch):
