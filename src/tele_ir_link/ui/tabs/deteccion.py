@@ -37,7 +37,7 @@ class PestanaDeteccion(PaginaTrama):
                  seleccion: S.SeleccionTrama) -> None:
         super().__init__(master, fuentes, seleccion, ALTO_PAGINA)
         self.byte_crc: int | None = None      # None: el primer byte dañado
-        self.clase = False                    # mostrando el ejemplo de clase
+        self.clase: int | None = None         # ejemplo de clase que se muestra
         self._opciones: list[int] = []
         w = self.cuerpo
 
@@ -73,19 +73,22 @@ class PestanaDeteccion(PaginaTrama):
         self._rotulo(fila, "Mensaje").pack(side="left", padx=(0, 8))
         self.v_byte = tk.StringVar()
         self.combo_byte = ttk.Combobox(fila, textvariable=self.v_byte, state="readonly",
-                                       font=self.f.cuerpo, width=44)
+                                       font=self.f.cuerpo, width=36)
         self.combo_byte.pack(side="left")
         self.combo_byte.bind("<<ComboboxSelected>>", self._al_elegir_byte)
         self._rotulo(fila, "Polinomio").pack(side="left", padx=(18, 8))
         self.v_poli = tk.StringVar()
         self.combo_poli = ttk.Combobox(
-            fila, textvariable=self.v_poli, state="readonly", font=self.f.cuerpo, width=24,
+            fila, textvariable=self.v_poli, state="readonly", font=self.f.cuerpo, width=22,
             values=[self._rotulo_polinomio(p) for p in R.POLINOMIOS])
         self.combo_poli.current(0)
         self.combo_poli.pack(side="left")
         self.combo_poli.bind("<<ComboboxSelected>>", self._al_elegir_polinomio)
-        self.b_clase = self._boton(fila, "Ejemplo de clase", self.ejemplo_de_clase)
+        self.b_clase = self._boton(fila, "Ejemplo de clase", lambda: self.ejemplo_de_clase(0))
         self.b_clase.pack(side="left", padx=(18, 0))
+        self.b_clase2 = self._boton(fila, "Ejemplo de clase 2",
+                                    lambda: self.ejemplo_de_clase(1))
+        self.b_clase2.pack(side="left", padx=(8, 0))
         self.b_trama = self._boton(fila, "Volver a la trama", self.volver_a_la_trama)
         self.v_origen = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(8, 4))
         self.division = self._lienzo(w, ANCHO, 200)
@@ -139,20 +142,20 @@ class PestanaDeteccion(PaginaTrama):
     def _al_elegir_byte(self, _e: object = None) -> None:
         self.combo_byte.selection_clear()
         self.byte_crc = self._opciones[self.combo_byte.current()]
-        self.clase = False
+        self.clase = None
         self._redibujar()
 
     def _al_elegir_polinomio(self, _e: object = None) -> None:
         self.combo_poli.selection_clear()
         self._redibujar()
 
-    def ejemplo_de_clase(self) -> None:
-        self.clase = True
-        self.combo_poli.current(R.POLINOMIOS.index(R.CLASE_POLINOMIO))
+    def ejemplo_de_clase(self, n: int = 0) -> None:
+        self.clase = n
+        self.combo_poli.current(R.POLINOMIOS.index(R.EJEMPLOS_CLASE[n][1]))
         self._redibujar()
 
     def volver_a_la_trama(self) -> None:
-        self.clase = False
+        self.clase = None
         self._redibujar()
 
     def _redibujar(self) -> None:
@@ -171,7 +174,7 @@ class PestanaDeteccion(PaginaTrama):
     def dibujar(self, cambio: str) -> None:
         e = self.escena
         if cambio == S.CAMBIO_TRAMA:
-            self.byte_crc, self.clase = None, False
+            self.byte_crc, self.clase = None, None
         self.v_titulo.set(f"Detección en la trama {e.seq}")
         n = len(e.volteados)
         bits = "ningún bit dañado" if n == 0 else \
@@ -339,10 +342,12 @@ class PestanaDeteccion(PaginaTrama):
             for i in self._opciones])
         poli = self.polinomio
         g = R.grado(poli)
-        if self.clase:
-            pasos = R.crc_pasos(R.CLASE_MENSAJE, poli)
-            self.v_byte.set(f"Ejemplo de clase: {R.CLASE_MENSAJE}")
-            origen = f"Ejemplo de clase: mensaje {R.CLASE_MENSAJE}"
+        if self.clase is not None:
+            mensaje = R.EJEMPLOS_CLASE[self.clase][0]
+            pasos = R.crc_pasos(mensaje, poli)
+            titulo = "Ejemplo de clase" + (" 2" if self.clase else "")
+            self.v_byte.set(f"{titulo}: {mensaje}")
+            origen = f"{titulo}: mensaje {mensaje}"
             self.b_trama.pack(side="left", padx=(8, 0))
             self.tira.marcados = ()
         else:
@@ -408,7 +413,13 @@ class PestanaDeteccion(PaginaTrama):
                                font=self.f.dato,
                                fill=theme.ERROR if columna + k in rojos else color)
 
-        y = 36
+        y = 33
+        cifras(d.cociente, g, y, theme.ACK)       # cada cifra, sobre el último bit que se resta
+        cv.create_text(x0 + len(d.dividendo) * DIGITO + 10, y, text="cociente", anchor="w",
+                       fill=theme.TINTA2, font=self.f.etiqueta)
+        cv.create_line(x0 - 4, y + 10, x0 + len(d.dividendo) * DIGITO + 2, y + 10,
+                       fill=theme.TINTA)
+        y += 21
         cifras(d.dividendo, 0, y, rojos=cambiados)
         cv.create_text(x0 - 10, y, text=f"{d.polinomio} )", anchor="e", fill=theme.DATOS,
                        font=self.f.dato)

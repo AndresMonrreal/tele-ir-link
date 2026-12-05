@@ -33,9 +33,29 @@ def _veredictos(enviada, recibida, metodo="crc", paridad="par"):
 
 # ------------------------------------------------------------------ CRC paso a paso
 
+def _producto(cociente, polinomio):
+    """Multiplicación módulo 2, para comprobar la división."""
+    total = 0
+    for k, bit in enumerate(reversed(cociente)):
+        if bit == "1":
+            total ^= int(polinomio, 2) << k
+    return total
+
+
+def test_el_ejemplo_de_clase_2():
+    mensaje, polinomio = R.EJEMPLOS_CLASE[1]
+    assert (mensaje, polinomio) == ("1001", "1011")
+    assert R.texto_polinomio(polinomio) == "x^3 + x + 1"
+    pasos = R.crc_pasos(mensaje, polinomio)
+    assert pasos.residuo == "110" and pasos.enviada == "1001110"
+    assert pasos.emisor.cociente == "1010" and pasos.receptor.residuo == "000"
+    assert deteccion.crc(bytes([0b1001]), 0b1011) == 0b110
+
+
 def test_el_ejemplo_de_clase():
-    pasos = R.crc_pasos(R.CLASE_MENSAJE, R.CLASE_POLINOMIO)
-    assert (R.CLASE_MENSAJE, R.CLASE_POLINOMIO) == ("1010", "1101")
+    pasos = R.crc_pasos(*R.EJEMPLOS_CLASE[0])
+    assert R.EJEMPLOS_CLASE[0] == ("1010", "1101")
+    assert pasos.emisor.cociente == "1101"
     assert R.texto_polinomio("1101") == "x^3 + x^2 + 1"
     assert pasos.emisor.dividendo == "1010000"                     # tres ceros: grado 3
     assert [(p.posicion, p.minuendo, p.resultado) for p in pasos.emisor.pasos] == [
@@ -51,6 +71,9 @@ def test_el_residuo_paso_a_paso_es_el_de_deteccion_crc(polinomio):
         pasos = R.crc_pasos(f"{byte:08b}", polinomio)
         assert int(pasos.residuo, 2) == deteccion.crc(bytes([byte]), int(polinomio, 2))
         assert pasos.receptor.residuo == "0" * R.grado(polinomio)
+        # dividendo = cociente * polinomio + residuo
+        assert _producto(pasos.emisor.cociente, polinomio) ^ int(pasos.residuo, 2) == \
+            int(pasos.emisor.dividendo, 2)
 
 
 def test_con_crc_16_es_el_mismo_procedimiento():
@@ -254,6 +277,12 @@ def test_boton_ejemplo_de_clase(app):
     pg.b_trama.invoke()
     assert pg.tira.marcados == (6,) and not pg.b_trama.winfo_manager()
     assert pg.pasos.mensaje == f"{app.seleccion.original.enviada[6]:08b}"
+    pg.b_clase2.invoke()
+    app.update()
+    textos = " ".join(_textos(pg.division))
+    assert "Trama enviada: 1001110" in textos and "Residuo: 110" in textos
+    assert pg.polinomio == "1011" and "Ejemplo de clase 2" in pg.v_origen.get()
+    assert "cociente" in _textos(pg.division)
 
 
 def test_elegir_byte_y_polinomio(app):

@@ -17,8 +17,7 @@ from tele_ir_link.ui import errores, senal, tira
 
 PARIDADES = ("par", "impar")          # la simulación usa par
 POLINOMIOS = ("1101", "1011", "10011")
-CLASE_MENSAJE = "1010"
-CLASE_POLINOMIO = "1101"
+EJEMPLOS_CLASE = (("1010", "1101"), ("1001", "1011"))      # (mensaje, polinomio)
 COLUMNAS = tuple(f"b{7 - k}" for k in range(8))     # b7 es el bit de la izquierda
 
 
@@ -159,6 +158,13 @@ class Division:
     polinomio: str
     pasos: tuple[Paso, ...]
     residuo: str
+
+    @property
+    def cociente(self) -> str:
+        """Un bit por cada bit del dividendo que sobra: 1 donde se restó el polinomio."""
+        restas = {p.posicion for p in self.pasos}
+        n = len(self.dividendo) - grado(self.polinomio)
+        return "".join("1" if i in restas else "0" for i in range(n))
 
 
 def grado(polinomio: str) -> int:

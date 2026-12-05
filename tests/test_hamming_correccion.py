@@ -13,8 +13,8 @@ from tele_ir_link.hamming import (
 
 
 def test_codificar():
-    # datos 1011 -> 0110011
-    assert codificar(0b1011) == 0b0110011
+    # datos 1011 -> b4 b3 b2 k3 b1 k2 k1 = 1010101
+    assert codificar(0b1011) == 0b1010101
 
 
 def test_sin_error():
@@ -27,14 +27,14 @@ def test_corrige_un_error():
     for numero in range(16):
         codigo = codificar(numero)
         for posicion in range(1, 8):
-            codigo_danado = codigo ^ (1 << (7 - posicion))
+            codigo_danado = codigo ^ (1 << (posicion - 1))
             assert decodificar(codigo_danado) == (numero, posicion)
 
 
 def test_limite_dos_errores():
     # Hamming solo corrige 1 error, con 2 se equivoca
     codigo = codificar(0b1011)
-    codigo_danado = codigo ^ (1 << 4) ^ (1 << 1)  # volteamos las posiciones 3 y 6
+    codigo_danado = codigo ^ (1 << 4) ^ (1 << 1)  # volteamos las posiciones 5 y 2
     datos, posicion_error = decodificar(codigo_danado)
     assert datos != 0b1011
 
@@ -69,7 +69,7 @@ def test_distancia_hamming_distinto_largo():
 
 
 def test_distancia_minima():
-    # con distancia 3 corrige 1 bit y detecta 2
+    # con distancia 3 se corrige 1 bit o se detectan 2, no las dos cosas
     assert distancia_minima() == 3
 
 
@@ -89,9 +89,9 @@ def _contenido_aleatorio(rng: random.Random, n: int) -> bytes:
 
 
 def _paridad_referencia(nibble: int) -> int:
-    """p1 p2 p4 calculados directo de las fórmulas, sin usar codificar()."""
-    d1, d2, d3, d4 = (nibble >> 3) & 1, (nibble >> 2) & 1, (nibble >> 1) & 1, nibble & 1
-    return ((d1 ^ d2 ^ d4) << 2) | ((d1 ^ d3 ^ d4) << 1) | (d2 ^ d3 ^ d4)
+    """k3 k2 k1 calculados directo de las fórmulas, sin usar codificar()."""
+    b4, b3, b2, b1 = (nibble >> 3) & 1, (nibble >> 2) & 1, (nibble >> 1) & 1, nibble & 1
+    return ((b2 ^ b3 ^ b4) << 2) | ((b1 ^ b3 ^ b4) << 1) | (b1 ^ b2 ^ b4)
 
 
 def test_tamano_check_hamming():

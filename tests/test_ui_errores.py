@@ -55,13 +55,6 @@ def test_distancia_de_hamming_usa_la_funcion_real():
     assert errores.distancia_hamming(e.enviada, e.recibida) ==         hamming.distancia_hamming(e.enviada, e.recibida)
 
 
-def test_ejemplo_hamming_usa_hamming_py():
-    ej = errores.ejemplo_hamming()
-    assert ej.enviado == [1, 1, 0, 0, 1, 1, 0]       # 0110 -> p1 p2 d1 p4 d2 d3 d4
-    assert ej.recibido[4] == 0 and ej.sindrome_bin == "101" and ej.corrige
-    assert hamming.decodificar(int("".join(map(str, ej.recibido)), 2)) == (0b0110, 5)
-
-
 def test_fragmento_corto_no_rompe_la_escena():
     for frag in (1, 2, 5):
         e = demo.escena_demo(_params(fragmento=frag))

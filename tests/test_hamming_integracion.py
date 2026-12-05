@@ -18,7 +18,7 @@ from tele_ir_link.tramas import (
     leer_trama_detalle,
 )
 from tele_ir_link.ui import enlace as E
-from tele_ir_link.ui import errores
+from tele_ir_link.ui import hamming_pasos as H
 from tele_ir_link.ui import parametros as P
 
 MODOS = arq.MODOS
@@ -102,7 +102,7 @@ def test_un_bit_en_la_bandera_descarta():
 def test_dos_bits_en_el_mismo_bloque_no_se_corrigen_bien():
     trama = _trama()
     esperada = leer_trama(trama, "hamming")
-    # los bits d1 y d2 del nibble alto del primer byte de datos (byte 4 de la trama)
+    # los bits b4 y b3 del nibble alto del primer byte de datos (byte 4 de la trama)
     mala = _voltear_trama(trama, 8 * 4 + 0, 8 * 4 + 1)
     lectura = leer_trama_detalle(mala, "hamming")
     assert lectura is not None and lectura.corregidos == 1      # "corrigió", pero mal
@@ -110,16 +110,16 @@ def test_dos_bits_en_el_mismo_bloque_no_se_corrigen_bien():
 
 
 def test_tres_bits_en_un_bloque_pueden_dar_un_check_que_coincide():
-    """Distancia mínima 3: volteando d1, p1 y p2 el bloque es otra palabra válida."""
+    """Distancia mínima 3: volteando b1, k2 y k1 el bloque es otra palabra válida."""
     datos = b"abcdef"
     trama = _trama(datos)
     mala = bytearray(trama)
-    mala[TAM_ENCABEZADO] ^= 0x80                      # d1 del nibble alto del primer dato
+    mala[TAM_ENCABEZADO] ^= 0x10                      # b1 del nibble alto del primer dato
     inicio_check = TAM_ENCABEZADO + len(datos)
     # los bits de paridad del bloque del byte 3 del contenido (el primer dato): 6 bits por byte
     primero = 6 * 3
-    mala = bytearray(_voltear_trama(bytes(mala), 8 * inicio_check + primero,
-                                    8 * inicio_check + primero + 1))     # p1 y p2
+    mala = bytearray(_voltear_trama(bytes(mala), 8 * inicio_check + primero + 1,
+                                    8 * inicio_check + primero + 2))     # k2 y k1
     assert hamming.distancia_hamming(trama, bytes(mala)) == 3
     lectura = leer_trama_detalle(bytes(mala), "hamming")
     assert lectura is not None and lectura.corregidos == 0       # el CHECK coincide: ni se nota
@@ -127,12 +127,12 @@ def test_tres_bits_en_un_bloque_pueden_dar_un_check_que_coincide():
 
 
 def test_si_la_correccion_cambia_el_len_se_descarta():
-    # El LEN llega intacto, pero se dañan p1 y p2 del bloque de su nibble alto: el síndrome
-    # apunta a d1 y "corrige" el LEN a otro valor. Esa corrección no es de fiar: se descarta.
+    # El LEN llega intacto, pero se dañan k2 y k1 del bloque de su nibble alto: el síndrome
+    # apunta a b1 y "corrige" el LEN a otro valor. Esa corrección no es de fiar: se descarta.
     datos = bytes(4)
     trama = _trama(datos)
     inicio_check = 8 * (TAM_ENCABEZADO + len(datos))
-    mala = _voltear_trama(trama, inicio_check + 6 * 2, inicio_check + 6 * 2 + 1)
+    mala = _voltear_trama(trama, inicio_check + 6 * 2 + 1, inicio_check + 6 * 2 + 2)
     assert mala[3] == trama[3]
     assert hamming.corregir_hamming(mala[1:TAM_ENCABEZADO + 4], mala[TAM_ENCABEZADO + 4:])         is not None                                   # Hamming sí "corrige"...
     assert leer_trama_detalle(mala, "hamming") is None     # ...pero leer_trama no la acepta
@@ -233,8 +233,8 @@ def test_tres_bits_en_un_bloque_salen_como_no_detectada(canal_con_dano, modo, se
     inicio_check = 4 + FRAGMENTO
 
     def danar(trama):
-        trama = _voltear(trama, 8 * 4 + 0)                          # d1 del primer dato
-        return _voltear_trama(trama, 8 * inicio_check + 18, 8 * inicio_check + 19)   # p1 y p2
+        trama = _voltear(trama, 8 * 4 + 3)                          # b1 del primer dato
+        return _voltear_trama(trama, 8 * inicio_check + 19, 8 * inicio_check + 20)   # k2 y k1
 
     canal_con_dano["dano_datos"] = danar
     recibido, stats, esc = _simular(modo, sentido)
@@ -323,35 +323,37 @@ def test_sin_daño_nada_aparece_como_corregido():
     assert E.texto_errores(E.cifras(esc, esc.eventos[-1].t)) == "Errores: ninguno"
 
 
-def test_panel_con_hamming_usa_el_check_que_llego():
+def _bloques_con_sindrome(enviada, recibida, metodo):
+    return [b for b in H.bloques_de(enviada, recibida, metodo) if b.pasos.posicion]
+
+
+def test_los_bloques_con_hamming_usan_el_check_que_llego():
     enviada = _trama(b"abcdef")
     recibida = _voltear(enviada, 8 * 5 + 2)              # un bit de los datos
-    p = errores.panel_hamming(enviada, recibida, "hamming")
-    assert p is not None and not p.hipotetico
-    assert p.n_con_sindrome == 1 and len(p.invertidos) == 1 and p.corrige
-    assert p.sindrome == p.invertidos[0] != 0
-    assert p.distancia_minima == hamming.distancia_minima() == 3
-    assert p.byte == 6 and p.alto and p.indice == 9      # el byte 5 del cable, nibble alto
+    (b,) = _bloques_con_sindrome(enviada, recibida, "hamming")
+    assert b.byte == 5 and b.alto and b.indice == 8      # el byte 5 del cable, nibble alto
+    assert b.pasos.invertidas == (b.pasos.posicion,) and b.pasos.estado == "corrige"
+    assert hamming.distancia_minima() == 3
 
 
-def test_panel_con_hamming_muestra_la_correccion_mala():
+def test_los_bloques_muestran_la_correccion_mala():
     enviada = _trama(b"abcdef")
     recibida = _voltear_trama(enviada, 8 * 4 + 0, 8 * 4 + 1)
-    p = errores.panel_hamming(enviada, recibida, "hamming")
-    assert p.sindrome != 0 and len(p.invertidos) == 2 and not p.corrige
+    (b,) = _bloques_con_sindrome(enviada, recibida, "hamming")
+    assert b.pasos.distancia == 2 and b.pasos.estado == "corrige mal"
 
 
-def test_panel_es_hipotetico_con_otro_metodo():
+def test_con_otro_metodo_las_k_llegan_intactas():
     enviada = armar_trama(3, TipoTrama.DATOS, b"abcdef", "crc")
     recibida = _voltear(enviada, 8 * 5 + 2)
-    p = errores.panel_hamming(enviada, recibida, "crc")
-    assert p is not None and p.hipotetico and p.corrige and p.sindrome != 0
+    (b,) = _bloques_con_sindrome(enviada, recibida, "crc")
+    assert b.pasos.estado == "corrige"
 
 
-def test_panel_de_una_trama_integra_no_tiene_sindrome():
+def test_los_bloques_de_una_trama_integra_no_tienen_sindrome():
     enviada = _trama()
-    p = errores.panel_hamming(enviada, enviada, "hamming")
-    assert p.sindrome == 0 and p.invertidos == () and p.n_con_sindrome == 0
+    bloques = H.bloques_de(enviada, enviada, "hamming")
+    assert bloques and not any(b.pasos.posicion or b.pasos.invertidas for b in bloques)
 
 
 def test_hamming_esta_en_las_listas_de_nombres():
