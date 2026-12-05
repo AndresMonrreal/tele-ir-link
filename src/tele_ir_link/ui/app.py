@@ -8,20 +8,11 @@ from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.columna import Columna
 from tele_ir_link.ui.parametros import Parametros
-from tele_ir_link.ui.tabs.asincrona_sincrona import PestanaAsincrona
 from tele_ir_link.ui.tabs.comparar import PestanaComparar
 from tele_ir_link.ui.tabs.enlace import PestanaEnlace
-from tele_ir_link.ui.tabs.graficas import PestanaGraficas
-from tele_ir_link.ui.tabs.pendiente import PestanaPendiente
 from tele_ir_link.ui.tabs.senal_errores import PestanaSenal
 
-PESTANAS: list[tuple[str, str]] = [
-    ("Enlace", "Fase 5: simulación real con arq.simular."),
-    ("Señal y errores", "Fase 2: osciloscopio, tabla VRC/LRC/CRC/Checksum y Hamming (7,4)."),
-    ("Gráficas", "Fase 6: atenuación y ruido, calculados con experimentos.py."),
-    ("Comparar ARQ", "Fase 5: los tres modos sobre el mismo enlace."),
-    ("Asíncrona vs síncrona", "Fase 3: se conectará con transmision.py."),
-]
+PESTANAS: tuple[str, ...] = ("Enlace", "Señal y errores", "Comparar ARQ")
 
 
 class App(tk.Tk):
@@ -44,25 +35,15 @@ class App(tk.Tk):
         self.area = tk.Frame(self.cuerpo, bg=theme.PAPEL)
         self.area.pack(side="left", fill="both", expand=True)
 
-        self.paginas: dict[str, tk.Frame] = {}
-        for nombre, frase in PESTANAS:
-            self.paginas[nombre] = PestanaPendiente(self.area, self.fuentes, nombre, frase)
         self.senal = PestanaSenal(self.area, self.fuentes)
-        self.paginas["Señal y errores"] = self.senal
         self.enlace = PestanaEnlace(self.area, self.fuentes, self.abrir_senal,
                                     self.v_estado.set, self._al_resultado_enlace)
-        self.paginas["Enlace"] = self.enlace
         self.comparar = PestanaComparar(self.area, self.fuentes)
-        self.paginas["Comparar ARQ"] = self.comparar
-        self.asincrona = PestanaAsincrona(self.area, self.fuentes)
-        self.paginas["Asíncrona vs síncrona"] = self.asincrona
-        self.graficas = PestanaGraficas(self.area, self.fuentes)
-        self.paginas["Gráficas"] = self.graficas
+        self.paginas: dict[str, tk.Frame] = dict(
+            zip(PESTANAS, (self.enlace, self.senal, self.comparar)))
         if self.parametros is not None:
             self.comparar.actualizar(self.parametros)
             self.senal.actualizar(self.parametros)
-            self.asincrona.actualizar(self.parametros)
-            self.graficas.actualizar(self.parametros)
             self.enlace.actualizar(self.parametros)
         self.seleccionar("Enlace")
 
@@ -93,7 +74,7 @@ class App(tk.Tk):
         self._etiquetas: dict[str, tk.Label] = {}
         self._subrayados: dict[str, tk.Frame] = {}
         x = theme.X_PRINCIPAL
-        for nombre, _ in PESTANAS:
+        for nombre in PESTANAS:
             et = tk.Label(enc, text=nombre, font=self.fuentes.cuerpo, bg=theme.PAPEL,
                           cursor="hand2")
             et.place(x=x, y=0, height=theme.ALTO_ENCABEZADO - 2)
@@ -128,10 +109,8 @@ class App(tk.Tk):
         senal = getattr(self, "senal", None)  # aún no existe mientras se arma la columna
         if senal is not None:
             senal.actualizar(parametros)
-            self.asincrona.actualizar(parametros)
             self.enlace.actualizar(parametros)
             self.comparar.actualizar(parametros)
-            self.graficas.actualizar(parametros)
 
     def _al_resultado_enlace(self, res) -> None:
         """Señal y errores abre, por defecto, la primera trama dañada de este escenario."""

@@ -62,7 +62,6 @@ METODOS: dict[str, Metodo] = {
     # un bit por byte del contenido: n bytes -> n bits
     "vrc": Metodo(_bytes_para_bits, _vrc_por_byte),
     "lrc": Metodo(_fijo(1), lambda contenido: deteccion.lrc(contenido)),
-    "checksum": Metodo(_fijo(1), lambda contenido: deteccion.checksum(contenido)),
     "crc": Metodo(_fijo(2), lambda contenido: deteccion.crc(contenido, POLINOMIO_CRC16)),
     # los datos viajan igual y el CHECK lleva solo la paridad de Hamming(7,4): 6 bits por byte
     "hamming": Metodo(hamming.tamano_check_hamming,

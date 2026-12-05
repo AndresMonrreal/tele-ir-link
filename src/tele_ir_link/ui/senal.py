@@ -48,6 +48,7 @@ NRZ_L_SATELITE = Perfil("NRZ-L (banda base)", -1.0, 1.0, NRZ_L.regla, NRZ_L.umbr
                         "señal en banda base; la modulación de la portadora no se simula")
 
 PERFIL_POR_MEDIO: dict[str, Perfil] = {
+    "enlace": NRZ_L,
     "par_trenzado_utp": NRZ_L,
     "par_trenzado_stp": NRZ_L,
     "coaxial": NRZ_L,

@@ -439,15 +439,14 @@ def _textos(canvas):
     return [canvas.itemcget(i, "text") for i in canvas.find_all() if canvas.type(i) == "text"]
 
 
-def test_la_pestana_simula_con_los_parametros_de_la_columna_y_sin_aviso_demo(app):
+def test_la_pestana_simula_con_los_parametros_de_la_columna_y_sin_aviso_demo(app, cambiar):
     pg = app.enlace
     _esperar(app)
     assert pg.res is not None and not pg.esc.es_demo
     assert pg.esc.mensaje == app.columna.parametros().mensaje.encode("utf-8")
     assert "demo" not in pg.v_aviso.get().lower()
     assert pg.esc.eventos and pg.esc.modo == "retroceda_n"
-    app.columna.v_medio.set(MEDIOS["infrarrojo"].nombre)
-    app.columna._al_cambiar_medio()
+    cambiar(medio="infrarrojo", distancia_m=1.0)
     _esperar(app)
     assert pg.esc.medio == "infrarrojo" and pg.escala.sufijo == "ms"
     assert "demo" not in pg.v_aviso.get().lower()
@@ -460,9 +459,9 @@ def test_la_pestana_simula_con_los_parametros_de_la_columna_y_sin_aviso_demo(app
 
 
 @pytest.mark.parametrize("sentido", (Sentido.DUPLEX, Sentido.SEMIDUPLEX, Sentido.SIMPLEX))
-def test_la_pestana_dibuja_los_tres_sentidos(app, sentido):
+def test_la_pestana_dibuja_los_tres_sentidos(app, cambiar, sentido):
     pg = app.enlace
-    app.columna._elegir_sentido(sentido)
+    cambiar(sentido=sentido)
     _esperar(app)
     assert pg.cvd.winfo_ismapped() and pg._simplex == (sentido is Sentido.SIMPLEX)
     assert not hasattr(pg, "f_simplex")
@@ -620,14 +619,13 @@ def test_un_error_al_simular_se_avisa_sin_romper_la_pestana(app, monkeypatch):
     assert pg.v_aviso.get() == "No se pudo simular: parámetro inválido"
 
 
-def test_la_camara_lenta_depende_de_la_escala(app):
+def test_la_camara_lenta_depende_de_la_escala(app, cambiar):
     pg = app.enlace
     _esperar(app)
     assert pg.escala == E.ESCALA_US
     assert list(pg._factores) == ["× 100 000", "× 500 000", "× 1 000 000", "× 5 000 000"]
     assert pg.v_factor.get() == "× 500 000"
-    app.columna.v_medio.set(MEDIOS["infrarrojo"].nombre)
-    app.columna._al_cambiar_medio()
+    cambiar(medio="infrarrojo", distancia_m=1.0)
     _esperar(app)
     assert pg.escala.sufijo == "ms" and pg.v_factor.get().startswith("×")
     assert 0.5 <= pg._duracion() <= 120.0                   # nunca una espera de horas

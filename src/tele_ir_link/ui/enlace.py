@@ -21,7 +21,7 @@ from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
 ENTREGADA_CON_ERROR = "entregada con error"
 
 NOMBRES_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                 "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}
+                 "crc": "CRC", "hamming": "Hamming"}
 
 # --- geometría del diagrama (coordenadas del Canvas de 1112x270)
 X_BASE = 64

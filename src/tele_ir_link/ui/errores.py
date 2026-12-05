@@ -10,9 +10,8 @@ from dataclasses import dataclass
 from tele_ir_link import deteccion, hamming
 from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
 
-ORDEN = ("vrc", "lrc", "crc", "checksum")
-NOMBRES = {"vrc": "VRC", "lrc": "LRC", "crc": "CRC-16", "checksum": "Checksum",
-           "hamming": "Hamming"}
+ORDEN = ("vrc", "lrc", "crc")
+NOMBRES = {"vrc": "VRC", "lrc": "LRC", "crc": "CRC-16", "hamming": "Hamming"}
 
 
 @dataclass(frozen=True)
@@ -68,7 +67,7 @@ def _vrc(env: bytes, rec: bytes) -> tuple[bool, str]:
 
 
 def evaluar_metodos(enviada: bytes, recibida: bytes, en_uso: str) -> list[FilaMetodo]:
-    """Una fila por método (VRC, LRC, CRC, Checksum) con lo que pasa en esta trama."""
+    """Una fila por método (VRC, LRC, CRC) con lo que pasa en esta trama."""
     tam = tam_check(enviada, en_uso)
     cont_env = contenido(enviada, en_uso, tam)
     cont_rec = contenido(recibida, en_uso, tam)

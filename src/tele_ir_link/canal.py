@@ -68,6 +68,18 @@ class Medio:
 
 
 MEDIOS: dict[str, Medio] = {
+    # El de la interfaz: sin ruido propio, para que solo se vea el ruido que se elige y la
+    # distancia cambie únicamente el retardo de propagación.
+    "enlace": Medio(
+        "Enlace de simulación", guiado=True,
+        snr_ref_db=40,               # [modelo] BER propia nula
+        distancia_ref_m=0,
+        atenuacion_db_por_m=0.0,     # [modelo] la distancia no añade errores
+        velocidad_bps=100e6,         # [802.3] 100BASE-TX
+        factor_velocidad=0.65,       # [TIA-568] el del cable de cobre
+        prob_rafaga=0.0,             # [modelo] las ráfagas solo salen del ruido elegido
+        distancia_tipica_m=100,
+    ),
     "par_trenzado_utp": Medio(
         "Par trenzado UTP", guiado=True,
         snr_ref_db=32,               # [modelo] a 100 m deja S/N = 10 dB

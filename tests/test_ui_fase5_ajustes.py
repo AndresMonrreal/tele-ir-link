@@ -31,20 +31,6 @@ def _textos(canvas):
 
 # --------------------------------------------------------------------- formato de distancia
 
-@pytest.mark.parametrize("metros,texto", [
-    (0.05, "5 cm"), (1, "1 m"), (100, "100 m"), (185, "185 m"), (1850, "1.85 km"),
-    (40_000, "40 km"), (99_999, "100 km"), (100_000, "100 km"),
-    (71_572_000, "71 572 km"), (715_720_000, "715 720 km")])
-def test_formato_de_distancia(metros, texto):
-    assert P.formato_distancia(metros) == texto
-
-
-def test_el_satelite_se_ve_como_71_572_km(app):
-    app.columna.v_medio.set(MEDIOS["satelite_geo"].nombre)
-    app.columna._al_cambiar_medio()
-    assert app.columna.v_distancia.get() == "71 572 km"
-
-
 # --------------------------------------------------------------------- tope del mensaje
 
 def test_limitar_mensaje():
@@ -131,9 +117,8 @@ def test_senal_y_errores_abre_la_primera_danada_del_enlace_y_no_la_demo(app):
     assert app.senal.v_evento.get() == f"Evento {i + 1} de {len(esc.eventos)}"
 
 
-def test_senal_y_errores_sigue_los_cambios_del_enlace(app):
-    app.columna.v_medio.set(MEDIOS["infrarrojo"].nombre)
-    app.columna._al_cambiar_medio()
+def test_senal_y_errores_sigue_los_cambios_del_enlace(app, cambiar):
+    cambiar(medio="infrarrojo", distancia_m=1.0)
     app.enlace.esperar_simulacion()
     app.senal._aplicar()
     esc = app.enlace.esc
@@ -305,7 +290,7 @@ def test_comparar_un_modo_terminado_dice_cuando_termino_si_el_tramo_esta_vacio(a
 
 
 # --------------------------------------------------------------------- un enlace que se cae
-# Combinación de la columna que hace caer el enlace en algunos modos pero no en todos: STP,
+# Combinación de parámetros que hace caer el enlace en algunos modos pero no en todos: STP,
 # ruido "medio", fragmento 12 y ~140 m. A esa distancia el ruido del medio daña ~4 de cada 5
 # tramas; retroceda N (que repone más rápido) aguanta y pare y espere / selectivo se caen
 # en varias corridas. La distancia se calcula del medio (no es un valor fijo del canal).
@@ -316,7 +301,7 @@ P_TRAMA_DANADA = 0.79       # probabilidad de que una trama llegue dañada que s
 def _distancia_enlace_al_limite(medio_clave: str, fragmento: int) -> float:
     medio = MEDIOS[medio_clave]
     bits = P.tamano_trama(fragmento, "crc") * 8
-    lo, hi = P.limites_distancia(medio)
+    lo, hi = medio.distancia_tipica_m / 100, medio.distancia_tipica_m * 10
     for _ in range(60):                       # biseccion: la BER sube con la distancia
         mid = (lo + hi) / 2
         if 1 - (1 - medio.prob_error_bit(mid)) ** bits < P_TRAMA_DANADA:
@@ -558,13 +543,13 @@ def test_comparar_el_mas_rapido_termina_antes_en_la_animacion_y_en_el_promedio(a
     assert C.mas_rapido(pg.resumen) == "rechazo_selectivo"
 
 
-def test_comparar_en_simplex_solo_muestra_el_aviso(app):
-    app.columna._elegir_sentido(Sentido.SIMPLEX)
+def test_comparar_en_simplex_solo_muestra_el_aviso(app, cambiar):
+    cambiar(sentido=Sentido.SIMPLEX)
     pg = _abrir(app)
     assert pg.f_nada.winfo_ismapped() and not pg.c.winfo_ismapped()
     assert "canal de regreso" in pg.v_nada.get()
     assert pg._pendientes == 0 and not pg.resumen
-    app.columna._elegir_sentido(Sentido.SEMIDUPLEX)
+    cambiar(sentido=Sentido.SEMIDUPLEX)
     pg.esperar_simulacion()
     pg.rep.cancelar()
     app.update()
@@ -578,12 +563,12 @@ def test_comparar_con_mensaje_vacio_avisa(app):
     assert pg.f_nada.winfo_ismapped() and "No hay mensaje" in pg.v_nada.get()
 
 
-def test_comparar_no_calcula_mientras_no_se_ve(app):
+def test_comparar_no_calcula_mientras_no_se_ve(app, cambiar):
     pg = app.comparar
     gen = pg._gen
     app.seleccionar("Enlace")
     app.update()
-    app.columna._elegir_sentido(Sentido.SEMIDUPLEX)
+    cambiar(sentido=Sentido.SEMIDUPLEX)
     assert pg._sucio and pg._gen == gen and not pg._hilos     # nada en el hilo todavía
     app.seleccionar("Comparar ARQ")
     app.update()
@@ -674,9 +659,8 @@ def test_comparar_camara_lenta_como_en_el_enlace(app):
     assert 0.5 <= pg.rep.duracion <= E.MAX_REPRODUCCION_S
 
 
-def test_comparar_con_otros_medios_y_los_colores_de_la_leyenda(app):
-    app.columna.v_medio.set(MEDIOS["infrarrojo"].nombre)
-    app.columna._al_cambiar_medio()
+def test_comparar_con_otros_medios_y_los_colores_de_la_leyenda(app, cambiar):
+    cambiar(medio="infrarrojo", distancia_m=1.0)
     pg = _abrir(app)
     assert pg.escala.sufijo == "ms"
     pg.cursor = pg.t_total * 0.5

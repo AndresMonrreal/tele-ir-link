@@ -26,11 +26,10 @@ def test_escena_demo_aplica_el_error_de_la_maqueta():
 def test_tabla_vrc_no_detecta_lrc_y_crc_si():
     e = demo.escena_demo(_params())
     filas = {f.clave: f for f in errores.evaluar_metodos(e.enviada, e.recibida, "crc")}
-    assert list(filas) == ["vrc", "lrc", "crc", "checksum"]
+    assert list(filas) == ["vrc", "lrc", "crc"]
     assert not filas["vrc"].detecta
     assert filas["lrc"].detecta and "EE" in filas["lrc"].texto
     assert filas["crc"].detecta and filas["crc"].en_uso
-    assert filas["checksum"].detecta
     assert sum(f.en_uso for f in filas.values()) == 1
 
 
@@ -41,12 +40,9 @@ def test_tabla_usa_los_valores_del_repo():
     filas = {f.clave: f for f in errores.evaluar_metodos(e.enviada, e.recibida, "crc")}
     assert f"Llegó {crc(cont_env):04X}" in filas["crc"].texto
     assert f"B calcula {crc(cont_rec):04X}" in filas["crc"].texto
-    sc = METODOS["checksum"].calcular
-    assert f"A calcula {sc(cont_env):02X} y B calcula {sc(cont_rec):02X}" \
-        in filas["checksum"].texto
 
 
-@pytest.mark.parametrize("metodo", ["vrc", "lrc", "checksum", "crc"])
+@pytest.mark.parametrize("metodo", ["vrc", "lrc", "crc"])
 def test_metodo_en_uso_marcado_y_trama_sin_error(metodo):
     e = demo.escena_demo(_params(metodo))
     filas = errores.evaluar_metodos(e.enviada, e.enviada, metodo)

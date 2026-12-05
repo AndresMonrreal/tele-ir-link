@@ -17,12 +17,9 @@ from tele_ir_link.tramas import (
     leer_trama,
     leer_trama_detalle,
 )
-from tele_ir_link.ui import comparacion as cmp
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import errores
 from tele_ir_link.ui import parametros as P
-
-import tele_ir_link.transmision as tx
 
 MODOS = arq.MODOS
 SENTIDOS = list(Sentido)
@@ -382,15 +379,7 @@ def test_a_y_transmision_cambian_con_el_check_de_hamming():
     assert ham.transmision_s > crc.transmision_s and ham.a < crc.a
 
 
-@pytest.mark.parametrize("n_datos", [0, 1, 12, 255])
-def test_bytes_de_control_con_hamming(n_datos):
-    c = cmp.bytes_control("hamming", n_datos)
-    assert c.total == tx.bytes_control("hamming", n_datos)
-    assert c.check == hamming.tamano_check_hamming(3 + n_datos)
-    assert c.total == c.bandera + c.cabecera + c.check
-
-
-def test_la_columna_y_asincrona_vs_sincrona_usan_el_check_de_hamming(app):
+def test_la_columna_usa_el_check_de_hamming(app):
     app.columna.v_deteccion.set(P.NOMBRES_DETECCION["hamming"])
     app.columna._emitir()
     p = app.columna.parametros()
@@ -400,14 +389,3 @@ def test_la_columna_y_asincrona_vs_sincrona_usan_el_check_de_hamming(app):
     medio = MEDIOS[p.medio]
     assert app.columna.v_calc["trans"].get() == P.formato_tiempo(
         medio.tiempo_transmision_s(esperado))
-
-    pagina = app.asincrona
-    pagina.actualizar(p)
-    pagina.after_cancel(pagina._debounce)
-    pagina._debounce = None
-    pagina._aplicar()
-    pagina.rep.cancelar()
-    control = cmp.bytes_control("hamming", max(1, min(p.fragmento, 255)))
-    textos = [pagina.cvc.itemcget(i, "text") for i in pagina.cvc.find_all()
-              if pagina.cvc.type(i) == "text"]
-    assert any(control.texto in t for t in textos)

@@ -27,18 +27,31 @@ def app():
     except tkinter.TclError:
         pytest.skip("sin pantalla")
     a.update()
-    for pagina in (a.senal, a.asincrona):
-        if pagina._debounce is not None:      # el redibujado diferido del arranque
-            pagina.after_cancel(pagina._debounce)
-            pagina._debounce = None
-        pagina._aplicar()
-        pagina.rep.cancelar()
+    pagina = a.senal
+    if pagina._debounce is not None:      # el redibujado diferido del arranque
+        pagina.after_cancel(pagina._debounce)
+        pagina._debounce = None
+    pagina._aplicar()
+    pagina.rep.cancelar()
     a.enlace.esperar_simulacion()      # la simulación en su hilo, ya terminada
     a.enlace.rep.cancelar()
     yield a
     a.destroy()
     import gc
     gc.collect()               # que las variables de Tk se liberen aquí y no en un hilo de simulación
+
+
+@pytest.fixture
+def cambiar(app):
+    """Como un cambio de la columna, pero con valores que la columna ya no ofrece (otro medio u
+    otro sentido): las pestañas todavía los saben dibujar."""
+
+    def _cambiar(**cambios):
+        from dataclasses import replace
+
+        app._al_cambiar(replace(app.columna.parametros(), **cambios))
+
+    return _cambiar
 
 
 @pytest.fixture

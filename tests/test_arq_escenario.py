@@ -317,7 +317,7 @@ def test_mensaje_vacio(modo):
     assert recibido == b"" and esc.eventos == [] and stats.tramas_enviadas == 0
 
 
-@pytest.mark.parametrize("metodo", ["ninguno", "vrc", "lrc", "checksum", "crc"])
+@pytest.mark.parametrize("metodo", ["ninguno", "vrc", "lrc", "crc"])
 @pytest.mark.parametrize("modo", MODOS)
 def test_funciona_con_cada_metodo_de_deteccion(modo, metodo):
     recibido, _, esc = simular(MENSAJE, modo, metodo, NIVELES_RUIDO["bajo"], 1, tam_fragmento=12)

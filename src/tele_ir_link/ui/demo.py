@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tele_ir_link.canal import ConfigRuido
+from tele_ir_link.arq import NIVELES_RUIDO
 
 if TYPE_CHECKING:
     from tele_ir_link.ui.escena import EscenaTrama
     from tele_ir_link.eventos import Escenario
     from tele_ir_link.ui.parametros import Parametros
 
-# Los nombres y valores por defecto de la columna viven en ui/parametros.py y los niveles de
-# ruido en arq.py; aquí solo se reexportan para las pruebas.
+# Los nombres y valores por defecto de la columna viven en ui/parametros.py; aquí solo se
+# reexportan para las pruebas. NIVELES_RUIDO (arq.py) es el ruido de las pruebas y la consola.
 from tele_ir_link.ui.parametros import (  # noqa: E402
-    ARQ_DEFECTO, DETECCION_DEFECTO, FRAGMENTO_DEFECTO, MENSAJE_DEFECTO, NIVELES_RUIDO,
+    ARQ_DEFECTO, DETECCION_DEFECTO, FRAGMENTO_DEFECTO, MENSAJE_DEFECTO,
     NOMBRES_ARQ, NOMBRES_DETECCION, RUIDO_DEFECTO, VENTANA_DEFECTO)
 
 MENSAJE_DEMO = MENSAJE_DEFECTO
@@ -66,7 +66,7 @@ VENTANA_DEMO = 4
 FRAGMENTO_DEMO = 12
 DETECCION_DEMO = "crc"
 ETIQUETA_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                  "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}   # igual que enlace.NOMBRES_CHECK
+                  "crc": "CRC", "hamming": "Hamming"}   # igual que enlace.NOMBRES_CHECK
 
 # (seq, estado) en orden de salida, ranuras seguidas: 3 dañada, 4 perdida, 5 descartada
 ENVIOS_DEMO = [(0, "ok"), (1, "ok"), (2, "ok"), (3, "danada"), (4, "perdida"),
