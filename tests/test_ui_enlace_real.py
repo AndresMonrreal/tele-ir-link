@@ -488,7 +488,7 @@ def test_la_pestana_dibuja_los_tres_sentidos(app, cambiar, sentido):
     textos = _textos(pg.cvd)
     if sentido is Sentido.SIMPLEX:
         assert not any(t.startswith(("ACK", "NAK", "temporizador")) for t in textos)
-        assert "Simplex" in pg.v_aviso.get()
+        assert "Simplex" not in pg.v_aviso.get()
         assert "Tramas entregadas a B" in _textos(pg.cvf)
         assert not any("Ventana del emisor" in t for t in _textos(pg.cvm))
         assert any(t.startswith("B recibió") for t in _textos(pg.cvm))
@@ -496,7 +496,7 @@ def test_la_pestana_dibuja_los_tres_sentidos(app, cambiar, sentido):
         assert any(t.startswith("ACK") for t in textos)
         assert "Tramas confirmadas" in _textos(pg.cvf)
     if sentido is Sentido.SEMIDUPLEX:
-        assert "Semidúplex" in pg.v_aviso.get()
+        assert "Semidúplex" not in pg.v_aviso.get()
     assert "Simplex: solo A → B" not in "".join(_textos(pg.cvd))
 
 

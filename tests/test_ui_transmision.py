@@ -285,11 +285,12 @@ def test_titular_de_ruido():
                          P.MEDIO_SIMULACION, 0.0)
     texto, explica = titular(p, escena)
     assert texto == "Ruido de impulso (alto): 1 bloque de 8 bits seguidos"
-    assert "bloque continuo" in explica and "Columna" not in explica
+    assert explica == ""
     texto, explica = titular(replace(p, caso=casos.RAFAGA), escena)
     assert texto == "Caso «Ráfaga»: 1 bloque de 8 bits seguidos en la trama 1"
     texto, explica = titular(p, replace(escena, recibida=None))
-    assert texto == "La trama 1 no llegó a B" and "temporizador" in explica
+    assert texto == "La trama 1 no llegó a B"
+    assert explica == "A B no le llegó nada: trama perdida."
 
 
 def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():

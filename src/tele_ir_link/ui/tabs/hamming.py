@@ -193,9 +193,8 @@ class PestanaHamming(PaginaTrama):
         if e.metodo == "hamming":
             self.fila_fija.pack_forget()
         else:
-            self.v_fija.set(e.por_roles(
-                "El método en uso no es Hamming: las k no viajan en la trama (se dibujan "
-                "punteadas) y aquí se supone que A las calculó y llegaron intactas."))
+            self.v_fija.set(
+                e.por_roles("Punteado: no viaja en la trama; se supone que llegó intacto."))
             self.fila_fija.pack(fill="x", pady=(4, 0), before=self.cv)
         self._pintar()
         self.ajustar_alto()
@@ -421,10 +420,6 @@ class PestanaHamming(PaginaTrama):
                            fill=theme.ERROR, tags=("palabra_recibida_texto",))
             self._escribir(cx, cy + 24, "recibida", anchor="center", font=self.f.etiqueta_medio,
                            fill=theme.ERROR, tags=("recibida",))
-        self._escribir(cx, ALTO_ANIM - 10, anchor="center",
-                       texto="Centro: la palabra recibida. Anillos: las 16 palabras válidas "
-                             "(sus 4 bits de datos) según su distancia en bits.",
-                       font=self.f.etiqueta, fill=theme.TINTA2)
 
     @staticmethod
     def _rotulos_diana(d: A.Diana, mando: A.PuntoDiana, elige: A.PuntoDiana | None,

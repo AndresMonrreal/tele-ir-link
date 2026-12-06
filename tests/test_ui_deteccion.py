@@ -184,7 +184,7 @@ def test_los_check_del_metodo_en_uso_van_enteros_y_los_demas_punteados(abrir):
     assert "en_uso_lrc" in [t for i in pg.cv.find_withtag("en_uso_lrc")
                             for t in pg.cv.gettags(i)]
     assert not pg.cv.find_withtag("en_uso_vrc") and "no viaja" in " ".join(_textos(pg.cv))
-    assert "método en uso es LRC" in pg.v_fija.get() and "calculó y llegaron intactos" in \
+    assert "Punteado: no viaja" in pg.v_fija.get() and "llegó intacto" in \
         pg.v_fija.get()
 
 

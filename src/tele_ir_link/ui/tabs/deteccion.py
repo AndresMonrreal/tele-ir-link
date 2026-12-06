@@ -208,9 +208,7 @@ class PestanaDeteccion(PaginaTrama):
         nombre = P.NOMBRES_DETECCION[e.metodo]
         extra = " La simulación usa paridad par: la impar solo se calcula en esta pestaña." \
             if self.v_paridad.get() == "impar" and e.metodo == "vrc" else ""
-        self.v_fija.set(e.por_roles(
-            f"El método en uso es {nombre}: su CHECK es el que viaja en la trama; los CHECK "
-            f"punteados no viajan y aquí se supone que A los calculó y llegaron intactos.{extra}"))
+        self.v_fija.set(e.por_roles("Punteado: no viaja en la trama; se supone que llegó intacto." + extra))
         self._pintar()
         self.ajustar_alto()
         self.al_marcar()

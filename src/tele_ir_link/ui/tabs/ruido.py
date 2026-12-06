@@ -25,31 +25,22 @@ N_BITS = 16
 X1 = 1096
 FONDO_CELDA = "#16242F"
 
-EXPLICACION = {
-    "blanco": "El ruido blanco voltea cada bit por separado: aparecen bits sueltos.",
-    "impulso": "El ruido de impulso daña bits seguidos: aparece un bloque continuo.",
-    "sin ruido": "Sin ruido no se daña ningún bit.",
-}
-
-
 def titular(p: Parametros | None, escena: EscenaTrama) -> tuple[str, str]:
-    """(titular, explicación) sobre lo que le pasó a la trama que se ve."""
+    """(titular, aviso) sobre lo que le pasó a la trama que se ve; el aviso solo si se perdió."""
     sujeto = la_trama(escena)
     sujeto = sujeto[0].upper() + sujeto[1:]
     if escena.recibida is None:
         return (f"{sujeto} no llegó a {escena.destino}",
-                f"Se ve la señal que mandó {escena.origen}; a {escena.destino} no le llegó "
-                "nada. Solo un temporizador (o una respuesta posterior) puede salvarla.")
+                f"A {escena.destino} no le llegó nada: trama perdida.")
     dano = tira.describir(escena.volteados)
     if p is None:
         return f"{sujeto}: {dano}", ""
     if p.caso != casos.ALEATORIO:
-        return (f"Caso «{casos.NOMBRES_CASO[p.caso]}»: {dano} en {la_trama(escena)}",
-                "El daño es el elegido en la columna, sin ruido aleatorio.")
+        return f"Caso «{casos.NOMBRES_CASO[p.caso]}»: {dano} en {la_trama(escena)}", ""
     if p.ruido == "sin ruido":
-        return f"Sin ruido: {dano}", EXPLICACION["sin ruido"]
+        return f"Sin ruido: {dano}", ""
     nombre = "Ruido blanco" if p.tipo_ruido == "blanco" else "Ruido de impulso"
-    return f"{nombre} ({p.ruido}): {dano}", EXPLICACION[p.tipo_ruido]
+    return f"{nombre} ({p.ruido}): {dano}", ""
 
 
 class PestanaRuido(PaginaTrama):
@@ -154,13 +145,8 @@ class PestanaRuido(PaginaTrama):
 
         cv.create_text(16, 23, text="Osciloscopio", anchor="w", fill=theme.OSC_TEXTO,
                        font=self.f.titulo)
-        t_ini, t_fin = self._t
-        fac, uni = senal.escala_tiempo(t_fin)
-        a, b = (self.w0 + 1, self.w0 + 2)
-        cuando = ("habrían llegado" if d.perdida else "tal como llegan") + f" a {e.destino}"
         cv.create_text(X0, 23, anchor="w", fill=theme.OSC_TENUE, font=self.f.cuerpo,
-                       text=(f"Bytes {a} y {b}, {cuando} entre {t_ini * fac:.2f} y "
-                             f"{t_fin * fac:.2f} {uni}. Haz clic en otro byte para verlo."))
+                       text="Haz clic en otro byte para verlo")
         cv.create_text(X1, 23, anchor="e", fill=theme.OSC_TENUE, font=self.f.etiqueta,
                        text=perfil.regla)
 
@@ -192,8 +178,7 @@ class PestanaRuido(PaginaTrama):
         self._datos = d
         self._k_dibujado, self.progreso = self.tr.k, 0.0
         extra = perfil.nota
-        self.v_nota.set("Señal ilustrativa, dibujada a partir de los bits enviados y recibidos."
-                        + (f" · {extra}" if extra else ""))
+        self.v_nota.set("Señal ilustrativa" + (f" · {extra}" if extra else ""))
         self.marcados = (self.w0, self.w0 + 1)    # la tira subraya los bytes que se ven
 
     def _elegir_byte(self, i: int) -> None:

@@ -341,8 +341,7 @@ def test_si_un_modo_se_cae_su_tarjeta_dice_en_que_trama_se_rindio_a(app, arq):
     pg.cursor = pg.t_total
     pg._dibujar_todo()
     for modo in MODOS:
-        assert any(t.startswith("Enlace caído a los") and
-                   t.endswith(f"A se rinde en la trama {TRAMA_QUE_ABANDONA[modo]}")
+        assert any(t.startswith("A se rindió a los") and " · termina a los " in t
                    for t in _textos(pg.cvs[modo]))
 
 

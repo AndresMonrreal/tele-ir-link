@@ -259,18 +259,10 @@ class PestanaComparar(PaginaDesplazable):
         notas = []
         for r in corridas.values():
             notas += [n for n in r.notas if n not in notas]
-        nota = ("Los diagramas animan una sola corrida por modo (semilla "
-                f"{self.tr.semilla} en los tres); la del modo de la columna es la del Enlace. ")
-        nota += "Las tarjetas muestran los números de esa corrida. "
-        if self.p.caso == casos.ALEATORIO:
-            nota += (f"La línea al pie y la conclusión son el promedio de {self.n_corridas} "
-                     "corridas con distintas semillas.")
-        else:
-            nota += ("Con un caso de daño elegido no hay promedio de varias corridas: no "
-                     "incluiría ese daño. Para verlo, elige «Ruido aleatorio».")
+        nota = "" if self.p.caso == casos.ALEATORIO else             "Con un caso elegido no hay promedio: solo esta corrida."
         self.v_conclusion.set(C.conclusion_corrida(self.cifras, self.p.ventana,
                                                    self.tr.semilla))
-        self.v_nota.set(nota + (" " + " · ".join(notas) + "." if notas else ""))
+        self.v_nota.set(" ".join(x for x in (nota, " · ".join(notas) + "." if notas else "") if x))
         self.al_corridas()
         self._dibujar_todo()
         self._dibujar_tarjetas()
@@ -342,11 +334,7 @@ class PestanaComparar(PaginaDesplazable):
                 cv.create_line(xf, 32, xf, 120, fill=color, width=2, dash=(4, 3))
             cv.create_text(1108 if propio else 1112, 14, anchor="e", fill=color,
                            font=self.f.cuerpo_medio,
-                           text=(f"Enlace caído a los {sc.texto(fin)} · "
-                                 f"A se rinde en la trama {self.cifras[modo].se_rinde}"
-                                 if res.caido and modo in self.cifras and
-                                 self.cifras[modo].se_rinde is not None else
-                                 f"Enlace caído a los {sc.texto(fin)}" if res.caido
+                           text=(self._texto_caida(modo, sc, fin) if res.caido
                                  else f"Terminó en {sc.texto(fin)}"))
 
         # tapa lo que se sale por la izquierda, sin cortar los descendentes del título (la "y")
@@ -364,6 +352,13 @@ class PestanaComparar(PaginaDesplazable):
                            font=self.f.cuerpo, justify="center",
                            text=(f"El enlace cayó en {sc.texto(fin)}, antes de este tramo"
                                  if res.caido else f"Terminó en {sc.texto(fin)}, antes de este tramo"))
+
+    def _texto_caida(self, modo: str, sc, fin: float) -> str:
+        """Cuándo se rindió A y cuándo termina la trama que ya iba en el canal."""
+        rinde = next((v.t_vence for v in self._venc.get(modo, {}).values() if v.se_rinde), None)
+        if rinde is None:
+            return f"Enlace caído a los {sc.texto(fin)}"
+        return f"A se rindió a los {sc.texto(rinde)} · termina a los {sc.texto(fin)}"
 
     def _temporizador(self, cv: tk.Canvas, modo: str, i: int, ev, off: float,
                       xc: float) -> None:

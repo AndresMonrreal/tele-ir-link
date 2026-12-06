@@ -10,44 +10,32 @@ las pruebas).
 
 ## Temas que cubre
 
-| # | Tema | Dónde está en el código | En la ventana |
-|---|------|-------------------------|---------------|
-| 1 | Simplex, semidúplex y dúplex | `canal.py` (`Sentido`) y `arq.py` | Siempre dúplex |
-| 3 | Medios guiados (UTP, STP, coaxial, fibra multimodo y monomodo) | `canal.py` (`MEDIOS`) | No se eligen |
-| 4 | Medios no guiados (infrarrojo y satélite geoestacionario) | `canal.py` (`MEDIOS`) | No se eligen |
-| 5 | Ruido blanco y de impulso | `canal.py` (`ConfigRuido`), `experimentos.py` | Columna y pestaña Ruido |
-| 6 | Atenuación en dB, relación S/N y BER | `canal.py` (`Medio`), `experimentos.py` | No se muestran |
-| 7 | VRC y LRC | `deteccion.py` | Pestaña Detección |
-| 8 | CRC | `deteccion.py`, `tramas.py` | Pestaña Detección |
-| 9 | Control de errores con ARQ: pare y espere, retroceda N y rechazo selectivo | `arq.py` | Pestañas Enlace y Comparar ARQ |
-| 10 | Código Hamming (7,4) y distancia de Hamming | `hamming.py` | Pestaña Hamming |
+Unidad 2 de la materia, en tres temas:
 
-El tema 2 (transmisión asíncrona y síncrona) ya no está en el proyecto. `deteccion.py` también
-tiene el checksum, pero no es un método elegible para las tramas (no está en `tramas.METODOS`).
+| Tema | Dónde está en el código | Pestaña |
+|------|-------------------------|---------|
+| 2.3.1 Ruido (blanco y de impulso) | `canal.py` (`ConfigRuido`) | Ruido |
+| 2.4 Detección de errores: VRC, LRC y CRC | `deteccion.py`, `tramas.py` | Detección |
+| 2.5 Corrección: ARQ (pare y espere, retroceda N, rechazo selectivo) y código Hamming (7,4) | `arq.py`, `hamming.py` | Enlace, Hamming y Comparar ARQ |
 
-La ventana usa un solo medio, `"enlace"` (sin ruido ni pérdida propios), para que se vea solo el
-daño que se elige. Los demás medios, el simplex y el semidúplex se usan desde el código
-(`arq.simular`).
-
-**Fuera de alcance:** interfaces físicas (RS-232, X.21), transmisión isócrona, transmisión en
-paralelo, intermodulación y distorsión.
+El enlace siempre es dúplex y usa un solo medio sin ruido ni pérdida propios, para que se vea
+solo el daño que se elige. No se simulan la transmisión asíncrona ni los medios de transmisión.
+La versión anterior, con todos esos temas y las gráficas, está en la etiqueta `version-completa`.
 
 ## Instalación y uso
 
 Hace falta [uv](https://docs.astral.sh/uv/) y Python 3.15 con Tkinter (el proyecto pide
-`>=3.15`).
+`>=3.15`). No tiene dependencias externas; `pytest` es solo para las pruebas.
 
 ```
-uv sync                # crea el entorno
-uv run trama           # abre la ventana (interfaz gráfica)
-uv run tele-ir-link    # versión de consola: menú para elegir mensaje, detección, ruido y ARQ
-uv run pytest          # pruebas
+uv sync                                   # crea el entorno
+uv run trama                              # abre la ventana
+uv run pytest                             # pruebas normales (omite las marcadas "lento")
+uv run pytest -m "lento or not lento"     # pruebas completas, con las lentas
+uv run tele-ir-link                       # versión de consola (menú)
 ```
 
-- La ventana también se abre con `uv run python -m tele_ir_link.ui.app`.
-- La versión de consola corre el ARQ en tiempo real con hilos (`arq.transmitir_simulado`) y
-  muestra las estadísticas del modo elegido, o de los tres.
-- Las pruebas que abren ventanas necesitan pantalla; sin ella se omiten.
+Las pruebas que abren ventanas necesitan pantalla; sin ella se omiten.
 
 ## La interfaz
 
@@ -98,54 +86,36 @@ de datos que llegó a B. Ruido, Detección y Hamming muestran siempre esa trama.
 
 ### Pestañas
 
-La ventana abre en Enlace.
+Son cinco, en este orden, y todas muestran la misma transmisión con el mismo reloj. La ventana
+abre en Enlace.
 
-- **Enlace:** diagrama espacio-tiempo de A y B, cifras (eficiencia, tramas confirmadas,
-  retransmisiones y errores), los fragmentos del mensaje con la ventana del emisor y la bitácora.
-  Marca las tramas dañadas (detectadas o no), perdidas, descartadas y corregidas, y al terminar
-  dice si el mensaje llegó correcto. «Ver la señal de la trama k» salta a ese evento y abre Ruido.
-- **Ruido:** qué bits se dañaron y un osciloscopio de 2 bytes de la trama (clic en otro byte para
-  verlo), cuyo barrido sigue el reloj.
-- **Detección:** una animación de 7 pasos con 4 carriles en acordeón (Ninguno, VRC, LRC y
-  CRC-16), uno desplegado por paso: A calcula el bit P de cada byte y el BCC, A divide el CRC-16
-  real (0x11021) sobre la trama con una ventana de 17 bits, la trama viaja con el daño, y B
-  revisa el VRC (cada byte en verde o rojo), el LRC (una barra recorre las columnas) y el CRC
-  (la misma división: residuo 0 cuadra). Cada carril termina con un sello: DETECTADO, PASÓ SIN
-  VERSE o SIN DAÑO. Los CHECK de los métodos que no son el de la columna van punteados (no
-  viajan; se supone que A los calculó) y cada carril tiene «Usar este método». El reloj espera
-  mientras corren los pasos solo en las tramas de datos dañadas.
-- **Hamming:** una animación de 7 pasos de un bloque (un nibble) de la trama en foco, con la
-  notación de clase (b4 b3 b2 k3 b1 k2 k1): A coloca los datos, cada círculo del diagrama de
-  Venn calcula su k con paridad par, la palabra viaja, se ven los bits dañados, B revisa cada
-  círculo (verde cuadra, rojo no), los rojos forman el síndrome y señalan la posición, y se
-  corrige ese bit (con 2 errores corrige el equivocado; con errores que forman otra palabra
-  válida ningún círculo se enciende). A la derecha, una diana con la palabra recibida al centro y
-  las 16 palabras válidas en anillos según su distancia, con «la que mandó A» y «la que elige B».
-  Por defecto muestra el primer bloque con bits dañados; los demás dañados van en botones. Con la
-  reproducción corriendo el reloj espera mientras corren los pasos solo en las tramas de datos
-  que llegaron con bits dañados; en las demás (ACK, NAK, tramas sin daño) se ve el resultado y
-  sigue. Al saltar de evento se ve el resultado (paso 7). Con un método distinto de Hamming las k no viajan en la
-  trama (se dibujan punteadas) y un botón cambia el método de la columna a Hamming; con Hamming,
-  las k del bloque se subrayan en el CHECK de la tira.
-- **Comparar ARQ:** los tres modos con la misma transmisión y el mismo reloj; el carril del modo
-  de la columna es el mismo resultado del Enlace. Con ruido aleatorio hay además una tarjeta por
-  modo y una conclusión con el promedio de varias corridas con otras semillas (20, o menos si el
-  mensaje tiene muchas tramas). Con un caso de daño elegido las tarjetas se ocultan.
+1. **Enlace:** diagrama espacio-tiempo de A y B, cifras (eficiencia, tramas confirmadas,
+   retransmisiones y errores), los fragmentos del mensaje con la ventana del emisor y la
+   bitácora. Marca las tramas dañadas, perdidas, descartadas y corregidas, y al terminar dice si
+   el mensaje llegó correcto.
+2. **Ruido:** qué bits se dañaron y un osciloscopio de 2 bytes de la trama en foco.
+3. **Detección:** animación de 7 pasos con un carril por método (Ninguno, VRC, LRC y CRC-16, con
+   el CRC-16 real): A calcula, la trama viaja con el daño y B revisa. Cada carril termina en
+   DETECTADO, PASÓ SIN VERSE o SIN DAÑO.
+4. **Hamming:** animación de 7 pasos de un bloque (un nibble) de la trama en foco, con el diagrama
+   de Venn y una diana con las 16 palabras válidas según su distancia a la recibida. Notación:
+   b4 b3 b2 k3 b1 k2 k1.
+5. **Comparar ARQ:** los tres modos con la misma transmisión y el mismo reloj, con el tiempo total
+   de cada uno. Con ruido aleatorio añade el promedio de varias corridas con otras semillas.
 
-Si en el evento en foco la trama se perdió, Detección y Hamming avisan que no hay nada que
-revisar, y Ruido muestra la señal que se mandó.
+Si en el evento en foco la trama se perdió, Ruido, Detección y Hamming lo avisan.
 
 ## Estructura de `src/tele_ir_link/`
 
 | Módulo | Qué hace |
 |--------|----------|
-| `canal.py` | Interfaz `Canal`, `ConfigRuido` (ruido blanco, de impulso y pérdidas), `Medio` y `MEDIOS` (atenuación, S/N, BER, velocidad, retardo), `Sentido` y `CanalSimulado`. |
+| `canal.py` | Interfaz `Canal`, `ConfigRuido` (ruido blanco, de impulso y pérdidas), `Medio` y `MEDIOS` (velocidad y retardo que usa el ARQ), `Sentido` y `CanalSimulado`. |
 | `deteccion.py` | VRC, LRC, CRC y checksum. |
 | `hamming.py` | Código Hamming (7,4), distancia de Hamming y mínima, y corrección de tramas (bits de paridad como CHECK). |
 | `tramas.py` | Formato de trama (`7E`, SEQ, TIPO, LEN, datos, CHECK), `METODOS` (cómo se calcula el CHECK y cuánto ocupa), `armar_trama`, `leer_trama` y `leer_trama_detalle`. |
 | `arq.py` | Los tres ARQ, en tiempo real (`enviar_mensaje`, `recibir_mensaje`, `transmitir_simulado`) y en tiempo virtual (`simular`, que devuelve el mensaje recibido, las estadísticas y un `Escenario`). |
 | `eventos.py` | El contrato entre el ARQ y la interfaz (ver abajo). |
-| `experimentos.py` | Curvas de atenuación, barridos de ruido contra el ARQ (como datos) y `comparar_modos`, el promedio que usa Comparar ARQ. |
+| `experimentos.py` | Barridos de ruido contra el ARQ (como datos) y `comparar_modos`, el promedio que usa Comparar ARQ. |
 | `main.py` | Menú de consola. |
 | `ui/` | La interfaz (ver abajo). |
 
@@ -217,27 +187,18 @@ Los casos de la columna usan este mecanismo (`ui/casos.py`).
 
 ## Equipo
 
-- **Andrés:** `canal.py` y `tramas.py`; la interfaz; y la integración de Hamming al sistema (en
-  `tramas.py` y `arq.py`, `bloques_hamming` en `hamming.py` y la parte de Hamming en la
-  interfaz). También `alterar` y los bytes de ACK/NAK en `arq.py`. La interfaz, la integración y
-  estos dos cambios, con apoyo de Claude Code.
-- **Raúl:** `deteccion.py` y, en `hamming.py`, `codificar`, `decodificar`, las distancias y
-  `corregir_hamming`.
+- **Raúl:** `hamming.py` (`codificar`, `decodificar`, las distancias y `corregir_hamming`).
 - **Rodrigo:** `arq.py` y `experimentos.py`.
+- **Andrés:** la interfaz y la integración de todo el sistema, con apoyo de Claude Code.
 
 ## Limitaciones
 
 - **La señal del osciloscopio es ilustrativa.** `canal.py` trabaja con bits, no con muestras:
   la forma de onda se dibuja a partir de los bits enviados y recibidos, con una atenuación y un
   ruido de semilla fija.
-- **La pérdida en medios no guiados es relativa.** Para infrarrojo y satélite, `Medio.perdida_db`
-  es la pérdida respecto a la distancia de referencia del medio (vale 0 dB hasta ahí; en el
-  satélite, a 71 572 km), no una atenuación absoluta. En los guiados sí es la atenuación del cable.
 - **Los tiempos de la interfaz son virtuales.** `simular` no usa hilos ni esperas: calcula los
   tiempos a partir de la velocidad y el retardo de cada medio, y con la misma semilla da siempre
   el mismo resultado. Solo la versión de consola corre en tiempo real.
-- **Parte de los parámetros de los medios son valores del modelo** (marcados `[modelo]` en
-  `canal.py`), no mediciones.
 - **El resumen de Detección mira solo la verificación.** Si el daño cae en la bandera, el LEN o
   el TIPO, B puede descartar la trama por formato aunque el resumen diga que un método no lo
   detecta; la línea «Qué hace B» de la barra es la que dice qué pasa.

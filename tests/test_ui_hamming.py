@@ -334,7 +334,7 @@ def test_las_k_van_punteadas_y_con_aviso_si_el_metodo_no_es_hamming(app, poner_t
     pg = _abrir(app, poner_trama, (5,), metodo="crc")
     app.transmision.poner_paso(7)
     app.update()
-    assert pg.fila_fija.winfo_ismapped() and "no viajan" in pg.v_fija.get()
+    assert pg.fila_fija.winfo_ismapped() and "no viaja" in pg.v_fija.get()
     assert pg.b_usar.winfo_ismapped()
     assert all(pg.cv.itemcget(f"ficha_{k}", "dash") for k in A.CIRCULOS)
     assert not pg.cv.itemcget("ficha_b2", "dash")

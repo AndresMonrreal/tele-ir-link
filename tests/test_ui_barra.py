@@ -143,7 +143,7 @@ def test_comparar_con_un_caso_las_tarjetas_no_traen_promedio_y_el_texto_queda_a_
     pg.esperar_simulacion()
     app.update()
     assert pg.resumen is None and all(t.winfo_ismapped() for t in pg.tarjetas.values())
-    assert "Ruido aleatorio" in pg.v_nota.get() and "Corrida animada" in pg.v_conclusion.get()
+    assert "Corrida animada" in pg.v_conclusion.get()
     assert pg.l_conclusion.winfo_y() >= pg.tarjetas["pare_espera"].winfo_y() + 200   # bajo las tarjetas
     assert pg.corridas["retroceda_n"] is tr.resultado
     assert not any(t.startswith("Promedio de") for m in pg.tarjetas

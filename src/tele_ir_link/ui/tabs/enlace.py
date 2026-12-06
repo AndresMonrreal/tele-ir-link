@@ -12,7 +12,6 @@ import tkinter as tk
 from tkinter import font as tkfont
 from typing import Callable
 
-from tele_ir_link.canal import Sentido
 from tele_ir_link.ui import theme
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
@@ -27,10 +26,6 @@ FILAS_BITACORA = 12
 FILAS_MINIMAS = 5              # en pantallas bajas se muestran menos, para ver la del evento
 Y_FILAS = 578                  # donde empiezan las filas de la bitácora (en la página)
 X_SEQ, X_DESC = 236, 262       # columnas "Seq" y "Qué pasó" de la bitácora
-NOTA_SENTIDO = {
-    Sentido.SIMPLEX: "Simplex: solo A → B, sin ACK ni NAK; lo dañado o perdido no se repone",
-    Sentido.SEMIDUPLEX: "Semidúplex: A y B comparten el medio y no transmiten a la vez",
-}
 
 
 def _pct(x: float) -> str:
@@ -144,8 +139,6 @@ class PestanaEnlace(PaginaDesplazable):
             self._poner_aviso(f"{arq} · Enlace caído\n{aborto}", error=True)
             return
         notas = [arq] + list(res.notas)
-        if res.sentido in NOTA_SENTIDO:
-            notas.insert(0, NOTA_SENTIDO[res.sentido])
         if any(E.duracion_dibujo(self.esc, e, self.escala) > E.duracion_trama(self.esc, e)
                for e in self.esc.eventos if e.tipo is TipoEvento.DATOS):
             notas.append("las tramas se dibujan más anchas que su duración real")

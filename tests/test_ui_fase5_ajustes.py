@@ -475,7 +475,7 @@ def test_comparar_muestra_los_tres_modos_con_una_corrida_y_el_promedio(app):
     assert tuple(pg.corridas) == MODOS and tuple(pg.resumen) == MODOS
     assert pg.c.winfo_ismapped() and not pg.f_nada.winfo_ismapped()
     assert "Corrida animada" in pg.v_conclusion.get()
-    assert "una sola corrida" in pg.v_nota.get() and "promedio de 20" in pg.v_nota.get()
+    assert pg.v_nota.get() == ""
     tarjetas = [t for modo in MODOS for t in _textos(pg.tarjetas[modo])]
     assert tarjetas.count("Más rápido") == 1
     assert sum(t.startswith("Promedio de 20 corridas") for t in tarjetas) == 3    # una al pie
