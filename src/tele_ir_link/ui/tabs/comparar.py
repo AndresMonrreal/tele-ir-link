@@ -10,7 +10,7 @@ hilo (ui/comparar.py) para no congelar la ventana. Cada tarjeta trae «Usar este
 cambia el ARQ de la columna.
 
 Solo se calcula cuando la pestaña está a la vista o al abrirla, no cada vez que se arrastra la
-columna con otra pestaña abierta. En simplex no hay nada que comparar: solo un aviso.
+columna con otra pestaña abierta. Con un mensaje vacío no hay nada que comparar: solo un aviso.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ class PestanaComparar(PaginaDesplazable):
     # ------------------------------------------------------------------ widgets
     def _construir(self) -> None:
         w = self.interior
-        # cuando no hay nada que comparar (simplex, mensaje vacío): solo el aviso
+        # cuando no hay nada que comparar (mensaje vacío): solo el aviso
         self.f_nada = tk.Frame(w, bg=theme.PAPEL)
         self.v_nada = tk.StringVar()
         tk.Label(self.f_nada, textvariable=self.v_nada, font=self.f.cuerpo, fg=theme.TINTA,
@@ -161,7 +161,7 @@ class PestanaComparar(PaginaDesplazable):
         self._gen += 1
         gen, p = self._gen, self.p
         motivo = C.motivo_sin_comparacion(p)
-        if motivo is not None:                         # simplex o mensaje vacío
+        if motivo is not None:                         # mensaje vacío
             self.corridas, self.t_total = {}, 0.0
             self.c.place_forget()
             self.v_nada.set(motivo)

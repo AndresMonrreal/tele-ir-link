@@ -25,15 +25,10 @@ class Resultado:
     escenario: Escenario
     stats: Estadisticas
     recibido: bytes
-    sentido: Sentido
     caido: str | None = None                  # motivo si el enlace cayó (escenario parcial)
     notas: list[str] = field(default_factory=list)
     nota_caso: str = ""                       # qué daño elegido se metió (o por qué no)
     max_reintentos: int = MAX_REINTENTOS      # los que A permitió antes de rendirse
-
-    @property
-    def simplex(self) -> bool:
-        return self.sentido is Sentido.SIMPLEX
 
 
 def simular_parametros(p: Parametros, semilla: int = SEMILLA,
@@ -57,11 +52,11 @@ def simular_parametros(p: Parametros, semilla: int = SEMILLA,
     try:
         recibido, stats, esc = simular(
             mensaje, p.arq, p.deteccion, config, semilla, medio=p.medio,
-            distancia_m=p.distancia_m, sentido=p.sentido, ventana=ventana,
+            distancia_m=p.distancia_m, sentido=Sentido.DUPLEX, ventana=ventana,
             tam_fragmento=p.fragmento, max_reintentos=max_reintentos,
             alterar=casos.alterador(plan))
     except EnlaceCaido as caido:
-        return Resultado(caido.escenario, caido.stats, b"", p.sentido, caido=str(caido),
+        return Resultado(caido.escenario, caido.stats, b"", caido=str(caido),
                          notas=notas, nota_caso=plan.nota, max_reintentos=max_reintentos)
-    return Resultado(esc, stats, recibido, p.sentido, notas=notas, nota_caso=plan.nota,
+    return Resultado(esc, stats, recibido, notas=notas, nota_caso=plan.nota,
                      max_reintentos=max_reintentos)

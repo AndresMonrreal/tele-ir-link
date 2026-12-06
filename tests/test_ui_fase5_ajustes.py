@@ -7,7 +7,7 @@ import pytest
 
 from tele_ir_link import experimentos as X
 from tele_ir_link.arq import MODOS, NIVELES_RUIDO
-from tele_ir_link.canal import MEDIOS, ConfigRuido, Sentido
+from tele_ir_link.canal import MEDIOS, ConfigRuido
 from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.ui import comparar as C
 from tele_ir_link.ui import theme
@@ -18,7 +18,7 @@ from tele_ir_link.ui.simulacion import simular_parametros
 
 
 def _p(**cambios):
-    base = dict(medio="par_trenzado_utp", distancia_m=100.0, sentido=Sentido.DUPLEX,
+    base = dict(medio="par_trenzado_utp", distancia_m=100.0,
                 ruido="alto", config_ruido=NIVELES_RUIDO["alto"], deteccion="crc",
                 arq="retroceda_n", ventana=4, fragmento=12, mensaje=P.MENSAJE_DEFECTO)
     base.update(cambios)
@@ -142,7 +142,7 @@ def _encimadas(cajas):
 
 @pytest.mark.parametrize("avance", (0.4, 1.0))
 def test_en_infrarrojo_los_rotulos_de_ack_y_nak_no_se_encimas(app, avance):
-    p = _p(medio="infrarrojo", distancia_m=1.0, sentido=Sentido.SEMIDUPLEX,
+    p = _p(medio="infrarrojo", distancia_m=1.0,
            arq="rechazo_selectivo")
     pg = app.enlace
     pg.mostrar(simular_parametros(p))
@@ -173,7 +173,7 @@ AVISO_OCULTAS = "etiquetas ocultas"
 def test_infrarrojo_avisa_que_hay_etiquetas_ocultas_y_utp_no(app):
     pg = app.enlace
     pg.mostrar(simular_parametros(_p(medio="infrarrojo", distancia_m=1.0,
-                                     sentido=Sentido.SEMIDUPLEX, arq="rechazo_selectivo")))
+                                     arq="rechazo_selectivo")))
     pg.cursor, pg._idx_cache = pg.t_total * 0.4, -1
     pg._dibujar_todo()
     assert pg._rotulos_ocultos > 0
@@ -363,9 +363,7 @@ def test_sin_ruido_los_tres_modos_tardan_lo_mismo_o_los_con_ventana_menos():
 
 def test_motivo_sin_comparacion():
     assert C.motivo_sin_comparacion(_p()) is None
-    assert "canal de regreso" in C.motivo_sin_comparacion(_p(sentido=Sentido.SIMPLEX))
     assert "No hay mensaje" in C.motivo_sin_comparacion(_p(mensaje=""))
-    assert C.motivo_sin_comparacion(_p(sentido=Sentido.SEMIDUPLEX)) is None
 
 
 def test_corridas_para_el_tamano_del_mensaje():
@@ -442,20 +440,6 @@ def test_comparar_el_mas_rapido_termina_antes_en_la_animacion(app):
     assert tiempos["rechazo_selectivo"] < tiempos["pare_espera"]
 
 
-def test_comparar_en_simplex_solo_muestra_el_aviso(app, cambiar):
-    cambiar(sentido=Sentido.SIMPLEX)
-    app.esperar_simulacion()
-    pg = _abrir(app)
-    assert pg.f_nada.winfo_ismapped() and not pg.c.winfo_ismapped()
-    assert "canal de regreso" in pg.v_nada.get()
-    assert pg._pendientes == 0 and not pg.resumen
-    cambiar(sentido=Sentido.SEMIDUPLEX)
-    app.esperar_simulacion()
-    pg.esperar_simulacion()
-    app.update()
-    assert pg.c.winfo_ismapped() and not pg.f_nada.winfo_ismapped() and pg.resumen
-
-
 def test_comparar_con_mensaje_vacio_avisa(app):
     app.columna.texto.delete("1.0", "end")
     app.columna._emitir()
@@ -469,14 +453,14 @@ def test_comparar_no_calcula_mientras_no_se_ve(app, cambiar):
     gen = pg._gen
     app.seleccionar("Enlace")
     app.update()
-    cambiar(sentido=Sentido.SEMIDUPLEX)
+    cambiar(fragmento=10)
     app.esperar_simulacion()
     assert pg._sucio and pg._gen == gen and not pg._hilos     # nada en el hilo todavía
     app.seleccionar("Comparar ARQ")
     app.update()
     pg.esperar_simulacion()
     assert pg._gen > gen and pg.resumen and not pg._sucio
-    assert pg.corridas["retroceda_n"].sentido is Sentido.SEMIDUPLEX
+    assert pg.corridas["retroceda_n"].escenario.fragmento == 10
 
 
 def test_comparar_corre_en_un_hilo_y_las_tarjetas_esperan_el_promedio(app, monkeypatch):

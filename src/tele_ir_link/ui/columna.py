@@ -187,7 +187,7 @@ class Columna(tk.Frame):
         return P.Parametros(
             medio=P.MEDIO_SIMULACION,
             distancia_m=P.DISTANCIA_RETARDO[retardo],
-            sentido=P.SENTIDO, ruido=nivel, config_ruido=config,
+            ruido=nivel, config_ruido=config,
             tipo_ruido=tipo, retardo=retardo, caso=caso,
             deteccion=next(k for k, n in P.NOMBRES_DETECCION.items()
                            if n == self.v_deteccion.get()),

@@ -34,9 +34,6 @@ UMBRAL_PARECIDO = 0.03           # menos de 3 % de diferencia en el tiempo: "cas
 
 def motivo_sin_comparacion(p: Parametros) -> str | None:
     """Por qué no hay nada que comparar con estos parámetros (None si sí se puede)."""
-    if p.sentido is Sentido.SIMPLEX:
-        return ("Comparar ARQ necesita canal de regreso: en simplex no hay ACK ni NAK, así que "
-                "los tres modos serían iguales. Elige Semidúplex o Dúplex en la columna.")
     if not p.mensaje:
         return "No hay mensaje que comparar: escribe uno en la columna."
     return None
@@ -63,7 +60,7 @@ def promediar(p: Parametros, corridas: int | None = None,
     return comparar_modos(
         p.mensaje.encode("utf-8"), p.config_ruido, metodo=p.deteccion,
         corridas=corridas or corridas_para(p), medio=p.medio, distancia_m=p.distancia_m,
-        sentido=p.sentido, ventana=ventana, tam_fragmento=p.fragmento,
+        sentido=Sentido.DUPLEX, ventana=ventana, tam_fragmento=p.fragmento,
         max_reintentos=MAX_REINTENTOS, cancelado=cancelado)
 
 

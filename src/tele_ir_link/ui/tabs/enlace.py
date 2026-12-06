@@ -49,7 +49,6 @@ class PestanaEnlace(PaginaDesplazable):
         self._idx_cache = -1
         self._link: int | None = None                 # envío de DATOS que abre el enlace
         self._rotulos: dict[str, list[tuple[float, float]]] = {}
-        self._simplex = False
         self._venc: dict[int, E.Vencimiento] = {}      # índice del temporizador -> reintento
         self._aborto: E.Aborto | None = None
         self._carril: dict[int, int] = {}              # y de su tramo punteado
@@ -72,7 +71,7 @@ class PestanaEnlace(PaginaDesplazable):
         widget.place(in_=self.c, x=int(x - 281), y=int(y - 57))
 
     def _construir(self) -> None:
-        # todo el diagrama va en un contenedor para poder ocultarlo en simplex
+        # todo el diagrama va en un contenedor
         self.c = w = tk.Frame(self.interior, bg=theme.PAPEL, width=ANCHO_PAGINA,
                               height=ALTO_PAGINA)
         w.place(x=0, y=0)
@@ -107,7 +106,6 @@ class PestanaEnlace(PaginaDesplazable):
         """Pone una simulación en pantalla, desde el inicio."""
         self.res = res
         self.esc = res.escenario
-        self._simplex = res.simplex
         self.escala = E.escala_de(self.esc)
         self.t_total = E.duracion_total(self.esc)
         self._venc = E.vencimientos(self.esc, res.max_reintentos, bool(res.caido))
@@ -459,12 +457,12 @@ class PestanaEnlace(PaginaDesplazable):
     def _dibujar_cifras(self, k: int) -> None:
         cv = self.cvf
         cv.delete("all")
-        c = E.cifras(self.esc, self.cursor, self._simplex)
+        c = E.cifras(self.esc, self.cursor)
         columnas = [
             (_pct(c.eficiencia), theme.TINTA,
              f"Eficiencia, {c.utiles} útiles de {c.enviadas} enviadas"),
             (f"{c.utiles} de {c.total}", theme.ACK,
-             "Tramas entregadas a B" if self._simplex else "Tramas confirmadas"),
+             "Tramas confirmadas"),
             (str(c.retrans), theme.TINTA, "Retransmisiones"),
             (str(c.danadas + c.perdidas), theme.ERROR if c.danadas + c.perdidas else theme.TINTA,
              E.texto_errores(c)),
@@ -482,7 +480,7 @@ class PestanaEnlace(PaginaDesplazable):
         cv.create_text(0, 12, text="Mensaje fragmentado", anchor="w", fill=theme.TINTA,
                        font=self.f.cuerpo_medio)
         # lo que B aceptó, también si llegó alterado sin que nadie lo detectara
-        texto_b = E.texto_receptor(esc, self.cursor, self._simplex)
+        texto_b = E.texto_receptor(esc, self.cursor)
         hay_malas = bool(E.con_error(esc, self.cursor))
         cv.create_text(0, 105, anchor="w", fill=theme.ERROR if hay_malas else theme.TINTA2,
                        font=self.f.cuerpo, text=texto_b)
@@ -495,12 +493,12 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_rectangle(1112 - ancho_ind, 1, 1112, 25, fill=color_ind, outline="")
             cv.create_text(1112 - ancho_ind / 2, 13, text=texto_ind, fill=theme.PAPEL,
                            font=self.f.cuerpo_medio)
-        estados = E.estados_fragmentos(esc, self.cursor, self._simplex)
+        estados = E.estados_fragmentos(esc, self.cursor)
         m = max(esc.total, 1)
         gap = 8
         cw = (1112 - (m - 1) * gap) / m
         w0, w1 = E.ventana_emisor(esc, self.cursor)
-        if w0 < esc.total and not self._simplex:      # sin respuestas no hay ventana
+        if w0 < esc.total:
             xa, xb = w0 * (cw + gap), w1 * (cw + gap) + cw
             cv.create_line(xa, 36, xa, 30, xb, 30, xb, 36, fill=theme.TINTA, width=1.5)
             ancho_v = self.f.cuerpo_medio.measure("Ventana del emisor")
@@ -520,7 +518,7 @@ class PestanaEnlace(PaginaDesplazable):
                 cv.create_rectangle(x, 42, x + cw, 94, fill=theme.PAPEL, outline=theme.ERROR,
                                     width=2)
                 color = theme.ERROR
-            elif estado in ("confirmada", "entregada"):
+            elif estado == "confirmada":
                 cv.create_rectangle(x, 42, x + cw, 94, fill=theme.ACK_SUAVE, outline="")
                 cv.create_line(x, 93, x + cw, 93, fill=theme.ACK, width=2)
                 color = theme.ACK

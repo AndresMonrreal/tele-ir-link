@@ -18,7 +18,7 @@ MENSAJE = P.MENSAJE_DEFECTO.encode("utf-8")
 
 
 def _p(**cambios):
-    base = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "medio",
+    base = P.Parametros(P.MEDIO_SIMULACION, 100.0, "medio",
                         P.config_de_ruido("blanco", "medio"), "crc", "retroceda_n", 4, 12,
                         P.MENSAJE_DEFECTO)
     return replace(base, **cambios)
@@ -295,7 +295,7 @@ def test_titular_de_ruido():
 
 def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
     tr = T.Transmision()
-    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "alto",
+    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, "alto",
                      P.config_de_ruido("blanco", "alto"), "hamming", "retroceda_n", 4, 12,
                      P.MENSAJE_DEFECTO)
     for semilla in range(30):                   # una semilla cuya primera trama llega dañada
@@ -314,7 +314,7 @@ def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
 
 def _con_pasos(caso=casos.UN_BIT, metodo="hamming", activos=True):
     tr = T.Transmision()
-    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"), metodo, "retroceda_n", 4,
                               12, P.MENSAJE_DEFECTO, caso=caso)
     tr.cargar(simular_parametros(prm, tr.semilla), prm)

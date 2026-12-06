@@ -40,7 +40,7 @@ CLAVES = {BIEN: T.CORRECTA, DETECTA: T.CHECK, CON_ERROR: T.CON_ERROR, CORRIGE: T
 
 def _transmision(caso, metodo, arq):
     tr = T.Transmision()
-    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"), metodo, arq, 4, 12,
                               P.MENSAJE_DEFECTO, caso=caso)
     tr.cargar(simular_parametros(prm, tr.semilla), prm)
@@ -118,7 +118,7 @@ def test_enlace_cortado_siempre_cae(metodo, arq):
                          _combinaciones(("blanco", "impulso"), METODOS, tuple(P.NOMBRES_ARQ)))
 def test_con_ruido_aleatorio_la_decision_cuadra_con_cada_evento(tipo, metodo, arq):
     tr = T.Transmision()
-    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "alto",
+    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, "alto",
                      P.config_de_ruido(tipo, "alto"), metodo, arq, 4, 12, P.MENSAJE_DEFECTO,
                      tipo_ruido=tipo)
     for semilla in range(4):

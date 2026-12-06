@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from tele_ir_link.canal import ConfigRuido, Medio, Sentido
+from tele_ir_link.canal import ConfigRuido, Medio
 from tele_ir_link.tramas import TipoTrama, armar_trama
 
 NOMBRES_ARQ: dict[str, str] = {
@@ -33,7 +33,6 @@ NOMBRES_DETECCION: dict[str, str] = {
 }
 
 MEDIO_SIMULACION = "enlace"   # canal.MEDIOS: sin ruido propio; la distancia solo da retardo
-SENTIDO = Sentido.DUPLEX      # la interfaz trabaja siempre en dúplex
 
 TIPOS_RUIDO: dict[str, str] = {"blanco": "Blanco", "impulso": "Impulso"}
 NIVELES: tuple[str, ...] = ("sin ruido", "bajo", "medio", "alto")
@@ -61,7 +60,6 @@ MENSAJE_DEFECTO = ("Hola desde el simulador de enlace de datos de TELE U2, "
 class Parametros:
     medio: str
     distancia_m: float
-    sentido: Sentido
     ruido: str
     config_ruido: ConfigRuido
     deteccion: str

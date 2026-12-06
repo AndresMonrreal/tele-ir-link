@@ -266,7 +266,7 @@ def test_con_un_ack_los_papeles_se_invierten(app, poner_trama):
 
 def _con_pasos(caso=casos.DOS_BITS, metodo="crc", guion=T.DETECCION):
     tr = T.Transmision()
-    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"),
                               metodo, "retroceda_n", 4, 12, P.MENSAJE_DEFECTO, caso=caso)
     tr.cargar(simular_parametros(prm, tr.semilla), prm)

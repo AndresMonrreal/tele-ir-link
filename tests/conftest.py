@@ -40,8 +40,8 @@ def app():
 
 @pytest.fixture
 def cambiar(app):
-    """Como un cambio de la columna, pero con valores que la columna ya no ofrece (otro medio u
-    otro sentido): las pestañas todavía los saben dibujar."""
+    """Como un cambio de la columna, pero con valores que la columna ya no ofrece (otro medio):
+    las pestañas todavía los saben dibujar."""
 
     def _cambiar(**cambios):
         from dataclasses import replace
@@ -93,11 +93,10 @@ def poner_demo(app):
 
     def _poner():
         from tele_ir_link.arq import Estadisticas
-        from tele_ir_link.canal import Sentido
         from tele_ir_link.ui import demo
         from tele_ir_link.ui.simulacion import Resultado
 
-        _cargar(app, Resultado(demo.escenario_demo(), Estadisticas(), b"", Sentido.DUPLEX))
+        _cargar(app, Resultado(demo.escenario_demo(), Estadisticas(), b""))
 
     return _poner
 
@@ -109,7 +108,6 @@ def poner_trama(app):
 
     def _poner(escena):
         from tele_ir_link.arq import Estadisticas
-        from tele_ir_link.canal import Sentido
         from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento
         from tele_ir_link.ui.simulacion import Resultado
 
@@ -125,7 +123,7 @@ def poner_trama(app):
             metodo, medio = escena.metodo, escena.medio
             distancia = escena.distancia_m or distancia
         esc = Escenario(eventos, mensaje, fragmento, metodo, "retroceda_n", 4, medio, distancia)
-        _cargar(app, Resultado(esc, Estadisticas(), b"", Sentido.DUPLEX))
+        _cargar(app, Resultado(esc, Estadisticas(), b""))
         app.transmision.ir_a(len(eventos))
         app.update()
 

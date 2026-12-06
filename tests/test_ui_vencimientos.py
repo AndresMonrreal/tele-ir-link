@@ -7,7 +7,6 @@ from dataclasses import replace
 import pytest
 
 from tele_ir_link.arq import MODOS
-from tele_ir_link.canal import Sentido
 from tele_ir_link.eventos import TipoEvento
 from tele_ir_link.ui import casos, theme
 from tele_ir_link.ui import comparar as C
@@ -22,7 +21,7 @@ TRAMA_QUE_ABANDONA = {"pare_espera": 1, "retroceda_n": 0, "rechazo_selectivo": 0
 
 
 def _p(**cambios):
-    base = dict(medio=P.MEDIO_SIMULACION, distancia_m=100.0, sentido=Sentido.DUPLEX,
+    base = dict(medio=P.MEDIO_SIMULACION, distancia_m=100.0,
                 ruido="sin ruido", config_ruido=P.config_de_ruido("blanco", "sin ruido"),
                 deteccion="crc", arq="retroceda_n", ventana=4, fragmento=12,
                 mensaje=P.MENSAJE_DEFECTO, caso=casos.CORTADO)

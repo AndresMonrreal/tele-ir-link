@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from tele_ir_link.canal import MEDIOS, ConfigRuido, Sentido
+from tele_ir_link.canal import MEDIOS, ConfigRuido
 from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
 from tele_ir_link.ui import demo
@@ -74,7 +74,7 @@ def test_el_retardo_largo_hace_la_propagacion_mayor_que_la_trama():
 @pytest.mark.parametrize("tipo", list(P.TIPOS_RUIDO))
 def test_con_los_valores_por_defecto_hay_una_trama_danada(tipo, nivel):
     """Con la semilla fija de la interfaz, cada ruido deja al menos una trama que mirar."""
-    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, Sentido.DUPLEX, nivel,
+    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, nivel,
                      P.config_de_ruido(tipo, nivel), P.DETECCION_DEFECTO, P.ARQ_DEFECTO,
                      P.VENTANA_DEFECTO, P.FRAGMENTO_DEFECTO, P.MENSAJE_DEFECTO,
                      tipo_ruido=tipo)
@@ -87,7 +87,7 @@ def test_con_los_valores_por_defecto_hay_una_trama_danada(tipo, nivel):
 def test_la_columna_traduce_sus_controles(app):
     c = app.columna
     p = c.parametros()
-    assert (p.medio, p.distancia_m, p.sentido) == (P.MEDIO_SIMULACION, 100.0, Sentido.DUPLEX)
+    assert (p.medio, p.distancia_m) == (P.MEDIO_SIMULACION, 100.0)
     assert p.config_ruido == P.config_de_ruido("blanco", "medio")
     c.v_tipo_ruido.set(P.TIPOS_RUIDO["impulso"])
     c.v_ruido.set("Alto")
