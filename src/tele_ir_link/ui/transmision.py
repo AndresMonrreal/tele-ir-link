@@ -319,7 +319,12 @@ class Transmision:
         else:
             partes.append(nombre_trama(foco.escena))
         partes.append(foco.escena.sentido)
-        partes.append("todavía en camino" if self.k == 0 else estado(foco.escena))
+        if self.k > 0:
+            partes.append(estado(foco.escena))
+        else:                                  # la tira ya marca el daño que traerá la trama
+            partes.append("todavía en camino")
+            if foco.escena.volteados:
+                partes.append(estado(foco.escena))
         return " · ".join(partes)
 
 

@@ -46,6 +46,7 @@ class App(tk.Tk):
         self.reloj = time.monotonic               # inyectable para probar sin esperar
         self._t = 0.0
         self._cuadro: str | None = None
+        self._cerrada = False
         # simulación en un hilo: el hilo solo deja el resultado en la cola; Tk lo recoge
         self._cola: queue.Queue = queue.Queue()
         self._hilo: threading.Thread | None = None
@@ -87,6 +88,26 @@ class App(tk.Tk):
         self.seleccionar(PESTANAS[0])
         if self.parametros is not None:
             self._programar()
+
+    def destroy(self) -> None:
+        """Cierra la ventana sin dejar ningún after() pendiente.
+
+        Los temporizadores de Tcl viven en la cola del hilo, no en el intérprete: si queda uno
+        (el reloj, el sondeo de la simulación, la espera de la columna o el de Comparar), se
+        dispara después, con la ventana ya destruida, o dentro de otra App del mismo proceso,
+        y falla con «invalid command name» o «application has been destroyed»."""
+        if not self._cerrada:
+            self._cerrada = True
+            self._cuadro = self._debounce = self._sondeo = None
+            try:
+                pendientes = self.tk.splitlist(self.tk.call("after", "info"))
+            except tk.TclError:
+                pendientes = ()
+            for id_ in pendientes:
+                # sin after_cancel(): ese borra el comando de Python con el que se programó, que
+                # es de otro widget (las pestañas) y que él mismo borra al destruirse
+                self.tk.call("after", "cancel", id_)
+        super().destroy()
 
     def _ajustar_tamano(self) -> None:
         """1440x960 si cabe; si la pantalla es más chica, se reduce y se centra."""

@@ -289,3 +289,20 @@ def test_titular_de_ruido():
     assert texto == "Caso «Ráfaga»: 1 bloque de 8 bits seguidos en la trama 1"
     texto, explica = titular(p, replace(escena, recibida=None))
     assert texto == "La trama 1 no llegó a B" and "temporizador" in explica
+
+
+def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
+    tr = T.Transmision()
+    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "alto",
+                     P.config_de_ruido("blanco", "alto"), "hamming", "retroceda_n", 4, 12,
+                     P.MENSAJE_DEFECTO)
+    for semilla in range(30):                   # una semilla cuya primera trama llega dañada
+        tr.semilla = semilla
+        tr.regenerar(p)
+        tr.ir_a(0)
+        if tr.foco().escena.volteados:
+            break
+    n = len(tr.foco().escena.volteados)
+    assert n and tr.encabezado().endswith(f"todavía en camino · {T.estado(tr.foco().escena)}")
+    tr.ir_a(1)
+    assert "todavía en camino" not in tr.encabezado()
