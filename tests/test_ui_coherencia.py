@@ -13,6 +13,16 @@ from tele_ir_link.ui import redundancia as R
 from tele_ir_link.ui import transmision as T
 
 METODOS = ("ninguno", "vrc", "lrc", "crc", "hamming")
+LENTO = pytest.mark.lento
+
+
+def _combinaciones(*ejes):
+    """Producto de los ejes. En la suite normal va una diagonal que usa cada valor de cada eje
+    al menos una vez; el producto completo (marcado «lento») corre con -m "lento or not lento"."""
+    import itertools
+    todas = list(itertools.product(*ejes))
+    ligeras = {c for i in range(max(map(len, ejes))) for c in [tuple(e[i % len(e)] for e in ejes)]}
+    return [c if c in ligeras else pytest.param(*c, marks=LENTO) for c in todas]
 BIEN, DETECTA, CON_ERROR, CORRIGE = "ok", "detecta", "con error", "corrige"
 
 # la tabla acordada: caso -> qué pasa con cada método
@@ -56,9 +66,7 @@ def _segun_deteccion(escena):
     return {None: BIEN, True: DETECTA, False: CON_ERROR}[fila.detecta]
 
 
-@pytest.mark.parametrize("arq", P.NOMBRES_ARQ)
-@pytest.mark.parametrize("metodo", METODOS)
-@pytest.mark.parametrize("caso", TABLA)
+@pytest.mark.parametrize("caso, metodo, arq", _combinaciones(tuple(TABLA), METODOS, tuple(P.NOMBRES_ARQ)))
 def test_lo_que_dice_deteccion_es_lo_que_pasa_en_el_enlace(caso, metodo, arq):
     tr = _transmision(caso, metodo, arq)
     i = _primer_envio(tr)
@@ -83,8 +91,7 @@ def test_lo_que_dice_deteccion_es_lo_que_pasa_en_el_enlace(caso, metodo, arq):
         assert not reenvios and recibido == mensaje and not evento.aceptada_con_error
 
 
-@pytest.mark.parametrize("arq", P.NOMBRES_ARQ)
-@pytest.mark.parametrize("metodo", METODOS)
+@pytest.mark.parametrize("metodo, arq", _combinaciones(METODOS, tuple(P.NOMBRES_ARQ)))
 def test_trama_perdida_solo_la_salva_el_reenvio(metodo, arq):
     tr = _transmision(casos.PERDIDA, metodo, arq)
     i = _primer_envio(tr)
@@ -96,8 +103,7 @@ def test_trama_perdida_solo_la_salva_el_reenvio(metodo, arq):
     assert tr.resultado.recibido == tr.resultado.escenario.mensaje
 
 
-@pytest.mark.parametrize("arq", P.NOMBRES_ARQ)
-@pytest.mark.parametrize("metodo", METODOS)
+@pytest.mark.parametrize("metodo, arq", _combinaciones(METODOS, tuple(P.NOMBRES_ARQ)))
 def test_enlace_cortado_siempre_cae(metodo, arq):
     tr = _transmision(casos.CORTADO, metodo, arq)
     tr.ir_a(len(tr.eventos))
@@ -106,9 +112,8 @@ def test_enlace_cortado_siempre_cae(metodo, arq):
     assert tr.foco().decision.clave == T.NO_LLEGO
 
 
-@pytest.mark.parametrize("arq", P.NOMBRES_ARQ)
-@pytest.mark.parametrize("metodo", METODOS)
-@pytest.mark.parametrize("tipo", ("blanco", "impulso"))
+@pytest.mark.parametrize("tipo, metodo, arq",
+                         _combinaciones(("blanco", "impulso"), METODOS, tuple(P.NOMBRES_ARQ)))
 def test_con_ruido_aleatorio_la_decision_cuadra_con_cada_evento(tipo, metodo, arq):
     tr = T.Transmision()
     p = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "alto",

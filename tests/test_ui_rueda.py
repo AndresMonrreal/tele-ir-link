@@ -7,7 +7,10 @@ from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui.escena import EscenaTrama
 from tele_ir_link.ui.tabs.base import delta_touchpad
 
-PESTANAS = (("Ruido", "ruido"), ("Detección", "deteccion"), ("Hamming", "hamming"))
+# Ruido corre siempre; las otras dos páginas comparten la misma base y van en la suite lenta.
+PESTANAS = (("Ruido", "ruido"),
+            pytest.param("Detección", "deteccion", marks=pytest.mark.lento),
+            pytest.param("Hamming", "hamming", marks=pytest.mark.lento))
 
 
 def _abrir(app, poner_trama, nombre, atributo, datos=b"abcdefghijkl", alto_ventana=700):
