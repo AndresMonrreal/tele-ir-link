@@ -2,10 +2,12 @@ import math
 
 import pytest
 
-from tele_ir_link.canal import MEDIOS
+from tele_ir_link.canal import MEDIOS, ConfigRuido
+from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
 from tele_ir_link.ui import demo
 from tele_ir_link.ui import parametros as P
+from tele_ir_link.ui.simulacion import simular_parametros
 
 
 @pytest.mark.parametrize("metodo", list(METODOS))
@@ -21,32 +23,14 @@ def test_calculado_usa_el_medio_del_repo(clave):
     medio = MEDIOS[clave]
     distancia, n = medio.distancia_tipica_m, 18
     c = P.calcular_canal(medio, distancia, n)
-    assert c.perdida_db == pytest.approx(medio.perdida_db(distancia))
-    assert c.snr_db == pytest.approx(medio.snr_db(distancia))
-    assert c.ber == pytest.approx(medio.prob_error_bit(distancia))
     assert c.propagacion_s == pytest.approx(medio.retardo_propagacion_s(distancia))
     assert c.transmision_s == pytest.approx(medio.tiempo_transmision_s(n))
     assert c.a == pytest.approx(c.propagacion_s / c.transmision_s)
 
 
-@pytest.mark.parametrize("clave", list(MEDIOS))
-def test_slider_ida_y_vuelta(clave):
-    medio = MEDIOS[clave]
-    pos = P.slider_desde_distancia(medio.distancia_tipica_m, medio)
-    assert P.distancia_desde_slider(pos, medio) == pytest.approx(medio.distancia_tipica_m)
-    lo, hi = P.limites_distancia(medio)
-    assert P.distancia_desde_slider(0, medio) == pytest.approx(lo)
-    assert P.distancia_desde_slider(P.PASOS_SLIDER, medio) == pytest.approx(hi)
-
-
 def test_formatos():
-    assert P.formato_ber(3.9e-6) == "3.9 × 10⁻⁶"
-    assert P.formato_ber(0) == "0"
     assert P.formato_tiempo(1.44e-6) == "1.44 µs"
     assert P.formato_tiempo(0.2387) == "238.70 ms"
-    assert P.formato_distancia(100) == "100 m"
-    assert P.formato_distancia(40000) == "40 km"
-    assert P.formato_db(22.0) == "22.0 dB"
 
 
 def test_mensaje_y_conteo_de_tramas():
@@ -54,133 +38,114 @@ def test_mensaje_y_conteo_de_tramas():
     assert P.numero_tramas(n, demo.FRAGMENTO_DEFECTO) == math.ceil(n / 12)
 
 
-def test_niveles_de_ruido_de_la_demo():
-    assert list(demo.NIVELES_RUIDO) == ["sin ruido", "bajo", "medio", "alto"]
-    assert demo.RUIDO_DEFECTO in demo.NIVELES_RUIDO
-    assert set(demo.NOMBRES_DETECCION) == set(METODOS)
+def test_nombres_de_la_columna():
+    assert list(P.TIPOS_RUIDO) == ["blanco", "impulso"]
+    assert P.RUIDO_DEFECTO in P.NIVELES and P.TIPO_RUIDO_DEFECTO in P.TIPOS_RUIDO
+    assert set(P.NOMBRES_RETARDO) == set(P.DISTANCIA_RETARDO)
+    assert set(P.NOMBRES_DETECCION) == set(METODOS) and "checksum" not in METODOS
+
+
+@pytest.mark.parametrize("tipo", list(P.TIPOS_RUIDO))
+def test_cada_tipo_de_ruido_usa_solo_su_mecanismo(tipo):
+    configs = [P.config_de_ruido(tipo, n) for n in P.NIVELES]
+    assert configs[0] == ConfigRuido()                          # sin ruido
+    propio, ajeno = (("prob_bit", "prob_rafaga") if tipo == "blanco"
+                     else ("prob_rafaga", "prob_bit"))
+    valores = [getattr(c, propio) for c in configs]
+    assert valores == sorted(set(valores))                      # sube con cada nivel
+    assert all(getattr(c, ajeno) == 0 and c.prob_perdida == 0 for c in configs)
+
+
+@pytest.mark.parametrize("retardo", list(P.DISTANCIA_RETARDO))
+def test_el_medio_de_simulacion_no_anade_ruido(retardo):
+    medio = MEDIOS[P.MEDIO_SIMULACION]
+    distancia = P.DISTANCIA_RETARDO[retardo]
+    assert medio.prob_error_bit(distancia) == 0.0 and medio.prob_rafaga == 0.0
+
+
+def test_el_retardo_largo_hace_la_propagacion_mayor_que_la_trama():
+    medio = MEDIOS[P.MEDIO_SIMULACION]
+    n = P.tamano_trama(P.FRAGMENTO_DEFECTO, P.DETECCION_DEFECTO)
+    a = {r: P.calcular_canal(medio, d, n).a for r, d in P.DISTANCIA_RETARDO.items()}
+    assert a["corto"] < 1 < 5 < a["largo"]
+
+
+@pytest.mark.parametrize("nivel", P.NIVELES[1:])
+@pytest.mark.parametrize("tipo", list(P.TIPOS_RUIDO))
+def test_con_los_valores_por_defecto_hay_una_trama_danada(tipo, nivel):
+    """Con la semilla fija de la interfaz, cada ruido deja al menos una trama que mirar."""
+    p = P.Parametros(P.MEDIO_SIMULACION, 100.0, nivel,
+                     P.config_de_ruido(tipo, nivel), P.DETECCION_DEFECTO, P.ARQ_DEFECTO,
+                     P.VENTANA_DEFECTO, P.FRAGMENTO_DEFECTO, P.MENSAJE_DEFECTO,
+                     tipo_ruido=tipo)
+    res = simular_parametros(p)
+    assert res.caido is None and res.recibido == p.mensaje.encode("utf-8")
+    assert any(e.estado is Estado.DANADA and e.tipo is TipoEvento.DATOS
+               for e in res.escenario.eventos)
+
+
+def test_la_columna_traduce_sus_controles(app):
+    c = app.columna
+    p = c.parametros()
+    assert (p.medio, p.distancia_m) == (P.MEDIO_SIMULACION, 100.0)
+    assert p.config_ruido == P.config_de_ruido("blanco", "medio")
+    c.v_tipo_ruido.set(P.TIPOS_RUIDO["impulso"])
+    c.v_ruido.set("Alto")
+    c.v_retardo.set(P.NOMBRES_RETARDO["largo"])
+    c._emitir()
+    p = c.parametros()
+    assert (p.tipo_ruido, p.ruido, p.retardo, p.distancia_m) == ("impulso", "alto", "largo",
+                                                                 2000.0)
+    assert p.config_ruido == P.config_de_ruido("impulso", "alto")
+    assert float(c.v_calc["a"].get()) > 5
+    assert app.parametros == p
 
 
 def test_ventana_se_construye_si_hay_pantalla(app):
     p = app.columna.parametros()
-    assert p.medio in MEDIOS and p.deteccion == "crc" and p.ventana == 4
+    assert p.medio == P.MEDIO_SIMULACION and p.deteccion == "crc" and p.ventana == 4
     assert app.parametros is not None
 
 
-def test_pestana_senal_pausar_congela_y_cubre_todos_los_medios(app, reloj, paso, usar_reloj):
-    app.seleccionar("Señal y errores")
+def test_el_barrido_de_ruido_va_con_el_reloj_comun(app, paso, usar_reloj):
+    tr = app.transmision
+    app.seleccionar("Ruido")
     app.update()
-    pg = app.senal
-    usar_reloj(pg)
-    pg._reiniciar()
-    pg.rep.cancelar()
-    pg.duracion = 4.0                                   # 1 s falso = 25 %
-    paso(pg, 1.0)
-    assert pg.progreso == pytest.approx(0.25)
-    pg._alternar()                                      # pausar congela
+    pg = app.ruido
+    usar_reloj()
+    tr.alternar()
+    app.detener_reloj()
+    hasta = tr.eventos[0].t
+    paso(tr.duracion_real * 0.25 * hasta / tr.total)    # un cuarto del primer evento
+    assert tr.k == 0 and pg.progreso == pytest.approx(0.25)
+    tr.alternar()                                       # pausar congela
     antes = pg.progreso
-    paso(pg, 50.0)
-    assert not pg.reproduciendo and pg.progreso == antes
-    pg._alternar()                                      # reanudar y llegar al final
-    pg.rep.cancelar()
-    paso(pg, 100.0)
-    assert pg.progreso == 1.0 and not pg.reproduciendo
-    for clave in MEDIOS:                                # cada perfil de señal se dibuja
-        app.columna.v_medio.set(MEDIOS[clave].nombre)
-        app.columna._al_cambiar_medio()
-        pg._aplicar()
-        pg.rep.cancelar()
-        pg._dibujar_progreso()
-        app.update()
-
-
-def test_pestana_asincrona_flujo_completo(app, reloj, paso, usar_reloj):
-    from tele_ir_link.ui import comparacion as cmp
-
-    app.seleccionar("Asíncrona vs síncrona")
-    app.update()
-    pg = app.asincrona
-    usar_reloj(pg)
-    pg._reiniciar()
-    pg.rep.cancelar()
-    pg.rep.duracion = 4.0
-    paso(pg, 1.0)
-    assert pg.progreso == pytest.approx(0.25)
-    pg._alternar()                                      # pausar congela
-    antes = pg.progreso
-    paso(pg, 50.0)
-    assert not pg.reproduciendo and pg.progreso == antes
-    pg._alternar()
-    pg.rep.cancelar()
-    paso(pg, 100.0)
+    paso(50.0)
+    assert not tr.reproduciendo and pg.progreso == antes
+    tr.siguiente()                                      # al saltar se ve el barrido completo
     assert pg.progreso == 1.0
-    # inversión manual de un bit de parada -> error de trama del receptor
-    i = [k for k, (t, _) in enumerate(pg._win.campos) if t == cmp.PARADA][0]
-    pg._clic(type("E", (), {"x": pg.osc.x_bit(i + 0.5), "y": 150})())
-    assert pg.flips == {i}
-    assert pg.progreso == 1.0                           # no repite la animación
-    # paridad: se invierte su bit y el receptor reporta error de paridad
-    pg.v_paridad.set("Par")
-    pg._cambio_config()
-    pg.rep.cancelar()
-    j = [k for k, (t, _) in enumerate(pg._win.campos) if t == cmp.PARIDAD][0]
-    pg._clic(type("E", (), {"x": pg.osc.x_bit(j + 0.5), "y": 150})())
-    assert pg.flips == {j}
-    # los bits de reposo no se invierten
-    pg._clic(type("E", (), {"x": pg.osc.x_bit(0.5), "y": 150})())
-    assert pg.flips == {j} and "ilustrativos" in pg._aviso
-    # mensaje de ejemplo con relleno, todos los medios, bloques y mensaje vacío
-    pg.v_ejemplo.set(True)
-    pg._cambio_config()
-    pg.rep.cancelar()
-    assert cmp.bloque_sincrono(pg.mensaje[:12]).relleno == 2
-    for clave in MEDIOS:
-        app.columna.v_medio.set(MEDIOS[clave].nombre)
-        app.columna._al_cambiar_medio()
-        pg._aplicar()
-        pg.rep.cancelar()
+    for tipo in P.TIPOS_RUIDO.values():                 # cada ruido de la columna se dibuja
+        app.columna.v_tipo_ruido.set(tipo)
+        app.columna._emitir()
+        app.esperar_simulacion()
+        tr.siguiente()
         app.update()
-    pg._mover_bloque(1)
-    pg._mover(1)
-    pg.rep.cancelar()
-    pg.v_ejemplo.set(False)
-    app.columna.texto.delete("1.0", "end")
-    app.update()
-    pg._aplicar()
-    pg.rep.cancelar()
-    app.update()
+        assert pg.cv.find_all()
 
 
-def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app, poner_demo):
-    pg = app.enlace
-    poner_demo(pg)
-    pg.rep.saltar(pg.esc.eventos[11].t / pg.t_total)            # evento 12 (ACK 3)
+def test_enlace_ver_la_senal_abre_ruido_en_la_trama_3(app, poner_demo):
+    pg, tr = app.enlace, app.transmision
+    poner_demo()
+    tr.ir_a(12)                                                 # evento 12 (ACK 3)
     assert pg._link == 6
     pg._clic_bitacora(type("E", (), {"x": 1100, "y": 10})())
     app.update()
-    assert app.pestana == "Señal y errores"
-    e = app.senal.escena
+    assert app.pestana == "Ruido" and tr.k == 7
+    e = app.ruido.escena
     assert e.seq == 3 and e.evento == (7, 20) and len(e.volteados) == 8
-    assert app.senal.v_titulo.get() == "Señal de la trama 3"
-    assert app.senal.v_evento.get() == "Evento 7 de 20"
-    app.columna._elegir_sentido(app.columna.sentido)            # un cambio de la columna
-    assert app.senal._fija is None                              # vuelve a la escena normal
-
-
-def test_senal_y_errores_usa_distancia_hamming_si_existe(app, monkeypatch):
-    from tele_ir_link import hamming
-    app.seleccionar("Señal y errores")
-    app.senal.fijar_defecto(demo.escena_demo(app.columna.parametros()))   # 8 bits invertidos
-    monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
-    app.senal._aplicar()
-    app.senal.rep.cancelar()
-    app.update()
-    assert "Pendiente" == app.senal.insignia_ham.cget("text")
-    assert app.senal.insignia_ham.winfo_ismapped()
-    monkeypatch.setattr(hamming, "distancia_hamming",
-                        lambda a, b: sum((x ^ y).bit_count() for x, y in zip(a, b)),
-                        raising=False)
-    app.senal._aplicar()
-    app.senal.rep.cancelar()
-    app.update()
-    assert "8 bits" in app.senal.v_ham_titulo.get()
-    assert not app.senal.insignia_ham.winfo_ismapped()
+    assert app.ruido.v_titulo.get() == "Señal de la trama 3"
+    assert app.barra.v_encabezado.get() == "Evento 7/20 · Trama 3 · A→B · 8 bits dañados"
+    app.columna.v_ruido.set("Alto")                             # otra simulación
+    app.columna._emitir()
+    app.esperar_simulacion()
+    assert tr.k == 0 and app.ruido.escena.enviada == tr.foco().escena.enviada

@@ -1,12 +1,11 @@
 import pytest
 
 from tele_ir_link import hamming
-from tele_ir_link.canal import MEDIOS, Sentido
-from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama, leer_trama
+from tele_ir_link.canal import MEDIOS
+from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
 from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento, TipoEvento
 from tele_ir_link.ui import demo, errores
 from tele_ir_link.ui import enlace as E
-from tele_ir_link.ui.parametros import Parametros
 
 
 @pytest.fixture(scope="module")
@@ -16,14 +15,6 @@ def esc():
 
 def _evento(esc, n):                       # evento "n de 20" (base 1)
     return esc.eventos[n - 1]
-
-
-def _params(**cambios):
-    base = dict(medio="par_trenzado_utp", distancia_m=100.0, sentido=Sentido.DUPLEX,
-                ruido="medio", config_ruido=demo.NIVELES_RUIDO["medio"], deteccion="crc",
-                arq="retroceda_n", ventana=4, fragmento=12, mensaje=demo.MENSAJE_DEMO)
-    base.update(cambios)
-    return Parametros(**base)
 
 
 # --------------------------------------------------------------------- geometría
@@ -119,12 +110,6 @@ def test_tramas_demo_son_las_del_repo(esc):
     assert _evento(esc, 9).recibida is None                    # la perdida no llega
 
 
-def test_la_trama_3_del_enlace_coincide_con_la_de_senal_y_errores(esc):
-    escena = demo.escena_demo(_params())
-    malo = _evento(esc, 7)
-    assert (escena.enviada, escena.recibida) == (malo.enviada, malo.recibida)
-
-
 # --------------------------------------------------------------------- estado en un instante
 
 def test_estado_en_el_evento_12(esc):
@@ -188,18 +173,6 @@ def test_enlace_a_la_senal_sin_tramas_recibidas(esc):
     assert esc.eventos[i].seq == 4 and not E.escena_de_evento(esc, i).primer_envio
 
 
-# --------------------------------------------------------------------- aviso por parámetros
-
-def test_diferencias_con_la_demo():
-    assert demo.diferencias_con_demo(_params()) == []
-    assert demo.diferencias_con_demo(_params(medio="fibra_monomodo")) == ["medio"]
-    assert demo.diferencias_con_demo(_params(distancia_m=500.0)) == ["medio"]
-    assert demo.diferencias_con_demo(_params(sentido=Sentido.SEMIDUPLEX)) == ["sentido"]
-    assert set(demo.diferencias_con_demo(
-        _params(arq="pare_espera", ventana=2, fragmento=20, deteccion="lrc", mensaje="x"))) \
-        == {"ARQ", "ventana", "fragmento", "detección", "mensaje"}
-
-
 # --------------------------------------------------------------------- distancia de Hamming
 
 def test_distancia_de_hamming_pendiente_si_no_existe(monkeypatch):
@@ -212,7 +185,7 @@ def test_distancia_de_hamming_se_usa_si_existe(monkeypatch):
         return sum((x ^ y).bit_count() for x, y in zip(a, b))
 
     monkeypatch.setattr(hamming, "distancia_hamming", fake, raising=False)
-    esc = demo.escena_demo(_params())
+    esc = E.escena_de_evento(demo.escenario_demo(), 6)
     assert errores.distancia_hamming(esc.enviada, esc.recibida) == 8
     assert errores.distancia_hamming(b"\x00", b"\xff") == 8
 
@@ -304,7 +277,6 @@ def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
     from tele_ir_link.ui import theme
 
     pg = app.enlace
-    pg.rep.cancelar()
     pg.esc = esc_t
     pg.t_total = E.duracion_total(esc_t)
     venc = esc_t.eventos[_k_temporizador(esc_t) - 1].t
@@ -331,51 +303,45 @@ def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
     bitacora = [pg.cvb.itemcget(i, "text") for i in pg.cvb.find_all()
                 if pg.cvb.type(i) == "text"]
     assert "Temporizador" in bitacora and "A reenvía desde la 1" in bitacora
-    assert pg.v_evento.get() == "Evento 9 de 9"
+    assert pg.v_evento_txt.get() == E.texto_evento(esc_t, 9)
 
 
 # --------------------------------------------------------------------- pestaña (Tk), sin reloj real
 
-def test_pestana_enlace_reproduce_pausa_y_salta_entre_eventos(app, reloj, paso, usar_reloj,
-                                                             poner_demo):
-    pg = app.enlace
-    poner_demo(pg)
-    usar_reloj(pg)
-    pg.reiniciar()
-    pg.rep.cancelar()
-    pg.rep.duracion = 10.0                              # 1 s falso = 10 % del recorrido
+def test_la_reproduccion_pausa_y_salta_entre_eventos(app, paso, usar_reloj, poner_demo):
+    pg, tr = app.enlace, app.transmision
+    poner_demo()
+    usar_reloj()
+    tr.alternar()                                       # reproducir desde el inicio
+    app.detener_reloj()
+    seg = tr.duracion_real / 10                         # un 10 % del recorrido
 
-    paso(pg, 1.0)
-    assert pg.rep.progreso == pytest.approx(0.1)
-    assert pg.cursor == pytest.approx(0.1 * pg.t_total)
-    paso(pg, 1.0)
-    assert pg.rep.progreso == pytest.approx(0.2)
+    paso(seg)
+    assert tr.t == pytest.approx(0.1 * tr.total) and pg.cursor == tr.t
+    paso(seg)
+    assert tr.t == pytest.approx(0.2 * tr.total)
 
-    pg._alternar()                                      # pausar congela
-    assert not pg.rep.reproduciendo
+    tr.alternar()                                       # pausar congela
+    assert not tr.reproduciendo
     congelado = pg.cursor
-    paso(pg, 50.0)                                      # pasa mucho tiempo y no avanza
+    paso(50 * seg)                                      # pasa mucho tiempo y no avanza
     assert pg.cursor == congelado
 
-    pg._alternar()                                      # reanudar: no salta el tiempo pausado
-    assert pg.rep.reproduciendo
-    pg.rep.cancelar()
-    paso(pg, 2.0)
-    assert pg.rep.progreso == pytest.approx(0.4)
+    tr.alternar()                                       # reanudar: no salta el tiempo pausado
+    app.detener_reloj()
+    assert tr.reproduciendo
+    paso(2 * seg)
+    assert tr.t == pytest.approx(0.4 * tr.total)
 
-    paso(pg, 100.0)                                     # llega al final y se detiene
-    assert pg.rep.progreso == 1.0 and not pg.rep.reproduciendo
+    paso(100 * seg)                                     # llega al final y se detiene
+    assert tr.terminada and not tr.reproduciendo and tr.k == 20
     assert E.indice_evento(pg.esc, pg.cursor) == 20
 
-    pg._saltar(-1)                                      # evento anterior (19), en pausa
-    assert E.indice_evento(pg.esc, pg.cursor) == 19 and not pg.rep.reproduciendo
+    tr.anterior()                                       # evento anterior (19), en pausa
+    assert tr.k == 19 and not tr.reproduciendo
+    assert app.barra.v_encabezado.get().startswith("Evento 19/20")
     for _ in range(30):
-        pg._saltar(-1)
-    assert E.indice_evento(pg.esc, pg.cursor) == 0 and pg.cursor == 0
-    pg._saltar(1)
-    assert E.indice_evento(pg.esc, pg.cursor) == 1
-    assert pg.cursor == pytest.approx(pg.esc.eventos[0].t)
-
-    app.reiniciar()                                     # "Reiniciar transmisión"
-    pg.rep.cancelar()
-    assert pg.rep.reproduciendo and pg.rep.progreso == 0.0
+        tr.anterior()
+    assert tr.k == 0 and pg.cursor == 0
+    tr.siguiente()
+    assert tr.k == 1 and pg.cursor == pytest.approx(pg.esc.eventos[0].t)

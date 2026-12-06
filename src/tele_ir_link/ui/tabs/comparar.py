@@ -1,12 +1,16 @@
 """Pestaña "Comparar ARQ": los tres modos sobre el mismo enlace, lado a lado.
 
-Arriba, tres diagramas espacio-tiempo con la misma escala y un solo cursor: se ve cuál termina
-primero. Abajo, una tarjeta por modo y una conclusión. Lo animado es **una corrida** (misma
-semilla para los tres); las tarjetas y la conclusión son el **promedio de varias corridas**
-y lo dicen. Ambos cálculos corren en un hilo (ui/comparar.py) para no congelar la ventana.
+Arriba, tres diagramas espacio-tiempo con la misma escala y el cursor del reloj común: se ve
+cuál termina primero. Lo animado es **la transmisión** (misma semilla para los tres; el carril
+del modo de la columna es el mismo resultado que muestra el Enlace, y va resaltado). Abajo, una
+tarjeta por modo con los números **de esa misma corrida**, y una línea al pie con el
+**promedio de varias corridas** (solo con ruido aleatorio: con un caso de daño elegido ese
+promedio no incluiría el daño). La conclusión sale de la corrida animada, como «Más rápido». Ambos cálculos corren en un
+hilo (ui/comparar.py) para no congelar la ventana. Cada tarjeta trae «Usar este método», que
+cambia el ARQ de la columna.
 
 Solo se calcula cuando la pestaña está a la vista o al abrirla, no cada vez que se arrastra la
-columna con otra pestaña abierta. En simplex no hay nada que comparar: solo un aviso.
+columna con otra pestaña abierta. Con un mensaje vacío no hay nada que comparar: solo un aviso.
 """
 
 from __future__ import annotations
@@ -14,30 +18,29 @@ from __future__ import annotations
 import math
 import queue
 import threading
-import time
 import tkinter as tk
-from tkinter import ttk
+from typing import Callable
 
 from tele_ir_link.arq import MODOS
 from tele_ir_link.experimentos import ResumenModo
 from tele_ir_link.eventos import Estado, TipoEvento
-from tele_ir_link.ui import comparar as C
+from tele_ir_link.ui import casos, comparar as C
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
-from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo
+from tele_ir_link.ui.parametros import Parametros, formato_tiempo, nombre_arq
 from tele_ir_link.ui.simulacion import Resultado
-from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable
-from tele_ir_link.ui.tabs.osciloscopio import Reproductor
+from tele_ir_link.ui.tabs.base import PaginaDesplazable
+from tele_ir_link.ui.transmision import Transmision
 
 ANCHO_PAGINA = 1135
-ALTO_PAGINA = 903
+ALTO_PAGINA = 904
 X0 = 23                          # margen izquierdo de la página
 ANCHO = 1112
 ALTO_DIAGRAMA = 152
-Y_DIAGRAMAS = 96
+Y_DIAGRAMAS = 52
 Y_A, Y_B = 50, 104               # líneas de A y B en cada mini diagrama
 Y_TARJETAS = Y_DIAGRAMAS + 3 * (ALTO_DIAGRAMA + 8) + 12
-ALTO_TARJETA = 212
+ALTO_TARJETA = 236
 ANCHO_TARJETA = (ANCHO - 2 * 16) // 3
 ESPERA_PARAMETROS_MS = 250
 SONDEO_MS = 30
@@ -49,17 +52,24 @@ def _y(y: float) -> float:
 
 
 class PestanaComparar(PaginaDesplazable):
-    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes) -> None:
+    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes, transmision: Transmision,
+                 al_corridas: Callable[[], None] = lambda: None,
+                 usar_arq: Callable[[str], None] = lambda modo: None) -> None:
         super().__init__(master, ANCHO_PAGINA, ALTO_PAGINA)
+        self.usar_arq = usar_arq                       # «Usar este método»: recibe la clave
         self.f = fuentes
+        self.tr = transmision
+        self.al_corridas = al_corridas                 # el reloj puede tener que alargarse
         self.p: Parametros | None = None
         self.corridas: dict[str, Resultado] = {}       # lo que se anima: una corrida por modo
-        self.resumen: dict[str, ResumenModo] | None = None   # el promedio (tarjetas)
+        self.resumen: dict[str, ResumenModo] | None = None   # el promedio (línea al pie)
+        self.cifras: dict[str, C.CifrasCorrida] = {}   # los números de la corrida animada
+        self._venc: dict[str, dict[int, E.Vencimiento]] = {}
+        self._carril: dict[str, dict[int, int]] = {}
         self.n_corridas = C.CORRIDAS_PROMEDIO
         self.escala = E.ESCALA_US
         self.t_total = 0.0                             # el modo que más tarda
         self.cursor = 0.0                              # s
-        self._seg_por_marca = E.SEG_POR_MARCA_DEFECTO
         self._sucio = False                            # hay parámetros sin calcular
         self._cola: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self._hilos: list[threading.Thread] = []
@@ -68,15 +78,13 @@ class PestanaComparar(PaginaDesplazable):
         self._sondeo: str | None = None
         self._pendientes = 0                           # fases del cálculo que faltan
         self._construir()
-        self.rep = Reproductor(self, self._al_progreso, self._iconos, 1.0)
         self.bind("<Map>", self._al_mostrar)
-        self.bind("<Unmap>", self._al_ocultar)
         self._dibujar_todo()
 
     # ------------------------------------------------------------------ widgets
     def _construir(self) -> None:
         w = self.interior
-        # cuando no hay nada que comparar (simplex, mensaje vacío): solo el aviso
+        # cuando no hay nada que comparar (mensaje vacío): solo el aviso
         self.f_nada = tk.Frame(w, bg=theme.PAPEL)
         self.v_nada = tk.StringVar()
         tk.Label(self.f_nada, textvariable=self.v_nada, font=self.f.cuerpo, fg=theme.TINTA,
@@ -85,22 +93,9 @@ class PestanaComparar(PaginaDesplazable):
 
         self.c = tk.Frame(w, bg=theme.PAPEL, width=ANCHO_PAGINA, height=ALTO_PAGINA)
         self.c.place(x=0, y=0)
-        self.b_play = BotonIcono(self.c, "pausa", self._alternar, activo=True)
-        self.b_play.place(x=X0, y=50)
-        self.v_tiempo = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_tiempo, font=self.f.cuerpo_medio, fg=theme.TINTA,
-                 bg=theme.PAPEL).place(x=70, y=50, height=34)
-        tk.Label(self.c, text="Cámara lenta", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL).place(x=925, y=50, height=34)
-        self.v_factor = tk.StringVar()
-        self.cb_factor = ttk.Combobox(self.c, textvariable=self.v_factor, state="readonly",
-                                      font=self.f.etiqueta, width=14)
-        self.cb_factor.place(x=1015, y=54, width=120, height=26)
-        self.cb_factor.bind("<<ComboboxSelected>>", self._al_cambiar_factor)
-        self._poner_factores()
-
         self.cvs: dict[str, tk.Canvas] = {}
         self.tarjetas: dict[str, tk.Canvas] = {}
+        self.b_usar: dict[str, tk.Button] = {}
         for i, modo in enumerate(MODOS):
             cv = tk.Canvas(self.c, width=ANCHO, height=ALTO_DIAGRAMA, bg=theme.PAPEL,
                            highlightthickness=0)
@@ -110,28 +105,46 @@ class PestanaComparar(PaginaDesplazable):
                            highlightthickness=1, highlightbackground=theme.REGLA)
             ta.place(x=X0 + i * (ANCHO_TARJETA + 16), y=Y_TARJETAS)
             self.tarjetas[modo] = ta
+            self.b_usar[modo] = tk.Button(
+                ta, text="Usar este método", font=self.f.cuerpo_medio, bg=theme.PANEL,
+                fg=theme.TINTA, activebackground=theme.REGLA_SUAVE, relief="flat", bd=0,
+                padx=10, pady=3, cursor="hand2", disabledforeground=theme.REGLA,
+                command=lambda m=modo: self.usar_arq(m))
         self.v_conclusion = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_conclusion, font=self.f.cuerpo_medio,
-                 fg=theme.TINTA, bg=theme.PAPEL, justify="left", anchor="w",
-                 wraplength=ANCHO).place(x=X0, y=Y_TARJETAS + ALTO_TARJETA + 16)
+        self.l_conclusion = tk.Label(
+            self.c, textvariable=self.v_conclusion, font=self.f.cuerpo_medio, fg=theme.TINTA,
+            bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO)
         # el título y el aviso van encima del contenedor, que ocupa toda la página
         tk.Label(w, text="Comparar ARQ", font=self.f.titulo, fg=theme.TINTA,
                  bg=theme.PAPEL).place(x=X0, y=13)
+        self.v_tiempo = tk.StringVar()
+        tk.Label(w, textvariable=self.v_tiempo, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL).place(x=X0 + ANCHO, y=13, anchor="ne")
         self.v_aviso = tk.StringVar()
         self.aviso = tk.Label(w, textvariable=self.v_aviso, font=self.f.etiqueta,
                               fg=theme.TINTA2, bg=theme.PAPEL, padx=8, pady=2, justify="left",
                               wraplength=760)
         self.aviso.place(x=175, y=15)
         self.v_nota = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_nota, font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL, justify="left", wraplength=ANCHO).place(
-            x=X0, y=Y_TARJETAS + ALTO_TARJETA + 70)
+        self.l_nota = tk.Label(self.c, textvariable=self.v_nota, font=self.f.etiqueta,
+                               fg=theme.TINTA2, bg=theme.PAPEL, justify="left",
+                               wraplength=ANCHO)
+        self._acomodar_pie(True)
+
+    def _acomodar_pie(self, con_tarjetas: bool) -> None:
+        """La conclusión y la nota van bajo las tarjetas, o en su lugar si no las hay."""
+        y = Y_TARJETAS + (ALTO_TARJETA + 16 if con_tarjetas else 0)
+        self.l_conclusion.place(x=X0, y=y)
+        self.l_nota.place(x=X0, y=y + 54)
 
     # ------------------------------------------------------------------ cálculo
     def actualizar(self, p: Parametros) -> None:
-        """Parámetros nuevos de la columna. Se calcula ya si la pestaña se ve; si no, al abrirla."""
+        """Hay una transmisión nueva. Se calcula ya si la pestaña se ve; si no, al abrirla."""
         self.p = p
         self._sucio = True
+        self.corridas = {}                   # las de la transmisión anterior ya no valen
+        self.t_total = self.cursor = 0.0
+        self._dibujar_todo()
         if self.winfo_ismapped():
             self._programar()
 
@@ -148,8 +161,8 @@ class PestanaComparar(PaginaDesplazable):
         self._gen += 1
         gen, p = self._gen, self.p
         motivo = C.motivo_sin_comparacion(p)
-        if motivo is not None:                         # simplex o mensaje vacío
-            self.rep.cancelar()
+        if motivo is not None:                         # mensaje vacío
+            self.corridas, self.t_total = {}, 0.0
             self.c.place_forget()
             self.v_nada.set(motivo)
             self.f_nada.place(x=X0, y=Y_DIAGRAMAS - 20)
@@ -159,19 +172,26 @@ class PestanaComparar(PaginaDesplazable):
         self.f_nada.place_forget()
         self.c.place(x=0, y=0)
         self.resumen = None
+        self.cifras = {}
         self.n_corridas = C.corridas_para(p)
         self.v_conclusion.set("")
         self.v_aviso.set("Calculando…")
+        promediar = p.caso == casos.ALEATORIO
         self._dibujar_tarjetas()
-        self._pendientes = 2
+        self._pendientes = 2 if promediar else 1
+        semilla = self.tr.semilla
+        # el carril de la columna es el mismo resultado que muestra el Enlace
+        principal = self.tr.resultado if p == self.tr.parametros else None
 
         def vigente() -> bool:
             return gen != self._gen
 
         def trabajo() -> None:
             try:
-                self._cola.put((gen, "corridas", C.correr_modos(p)))
-                self._cola.put((gen, "promedios", C.promediar(p, self.n_corridas, vigente)))
+                self._cola.put((gen, "corridas", C.correr_modos(p, semilla, principal)))
+                if promediar:
+                    self._cola.put((gen, "promedios",
+                                    C.promediar(p, self.n_corridas, vigente)))
             except InterruptedError:
                 pass                                   # ya hay parámetros más nuevos
             except BaseException as error:             # se muestra en el hilo de Tk
@@ -205,8 +225,7 @@ class PestanaComparar(PaginaDesplazable):
                 self._mostrar_corridas(valor)
             else:
                 self._pendientes -= 1
-                self.resumen = valor
-                self.v_conclusion.set(C.conclusion(valor))
+                self.resumen = valor                   # solo alimenta la línea al pie
                 self._dibujar_tarjetas()
             if self._pendientes <= 0 and clase != "error":
                 self.v_aviso.set("")
@@ -227,70 +246,36 @@ class PestanaComparar(PaginaDesplazable):
             self._sondeo = None
 
     def _mostrar_corridas(self, corridas: dict[str, Resultado]) -> None:
-        self.corridas = corridas
+        self.corridas = self.tr.corridas = corridas
+        mensaje = self.p.mensaje.encode("utf-8")
+        self.cifras = {m: C.cifras_corrida(r, mensaje) for m, r in corridas.items()}
+        self._venc = {m: E.vencimientos(r.escenario, r.max_reintentos, bool(r.caido))
+                      for m, r in corridas.items()}
+        self._carril = {m: E.carriles_vencimientos(v) for m, v in self._venc.items()}
         primero = next(iter(corridas.values()))
         self.escala = E.escala_de(primero.escenario)   # mismo medio y fragmento: una escala
         self.t_total = max(C.tiempo_total(r) for r in corridas.values())
-        self.cursor = 0.0
-        self._poner_factores()
+        self.cursor = self.tr.t
         notas = []
         for r in corridas.values():
             notas += [n for n in r.notas if n not in notas]
-        self.v_nota.set(
-            "Los diagramas animan una sola corrida (misma semilla en los tres modos). Las "
-            f"tarjetas y la conclusión son el promedio de {self.n_corridas} corridas con "
-            "distintas semillas." + (" " + " · ".join(notas) + "." if notas else ""))
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
+        nota = "" if self.p.caso == casos.ALEATORIO else             "Con un caso elegido no hay promedio: solo esta corrida."
+        self.v_conclusion.set(C.conclusion_corrida(self.cifras, self.p.ventana,
+                                                   self.tr.semilla))
+        self.v_nota.set(" ".join(x for x in (nota, " · ".join(notas) + "." if notas else "") if x))
+        self.al_corridas()
+        self._dibujar_todo()
+        self._dibujar_tarjetas()
 
-    # ------------------------------------------------------------------ cámara lenta
-    def _poner_factores(self) -> None:
-        self._factores = E.rotulos_factor(self.escala)
-        self.cb_factor.configure(values=list(self._factores))
-        rotulo = next((r for r, s in self._factores.items() if s == self._seg_por_marca),
-                      list(self._factores)[1])
-        self.v_factor.set(rotulo)
-
-    def _duracion(self) -> float:
-        return E.duracion_reproduccion(self.escala, self.t_total, self._seg_por_marca)
-
-    def _al_cambiar_factor(self, _e: object = None) -> None:
-        self._seg_por_marca = self._factores[self.v_factor.get()]
-        self.rep.duracion = self._duracion()
-
-    # ------------------------------------------------------------------ reproducción
-    def reiniciar(self) -> None:
-        """Botón "Reiniciar transmisión": los tres diagramas vuelven al inicio."""
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
-
-    def _al_progreso(self, progreso: float) -> None:
-        self.cursor = progreso * self.t_total
+    # ------------------------------------------------------------------ reloj
+    def refrescar(self) -> None:
+        """Se pone al día con el reloj común."""
+        self.cursor = self.tr.t
         self._dibujar_todo()
 
-    def _alternar(self) -> None:
-        if self.rep.progreso >= 1.0:
-            self.reiniciar()
-        else:
-            self.rep.alternar()
-
-    def _iconos(self) -> None:
-        self.b_play.poner_icono("pausa" if self.rep.reproduciendo else "play")
-
     def _al_mostrar(self, e: tk.Event) -> None:
-        if e.widget is not self:
-            return
-        if self._sucio:
-            self._programar()                          # los parámetros cambiaron mientras no se veía
-        elif not self.rep.iniciado:
-            self.reiniciar()
-        else:
-            self.rep.reanudar()
-            self._iconos()
-
-    def _al_ocultar(self, e: tk.Event) -> None:
-        if e.widget is self:
-            self.rep.cancelar()
+        if e.widget is self and self._sucio:
+            self._programar()                          # la transmisión cambió mientras no se veía
 
     # ------------------------------------------------------------------ dibujo
     def _dibujar_todo(self) -> None:
@@ -302,8 +287,14 @@ class PestanaComparar(PaginaDesplazable):
         cv = self.cvs[modo]
         cv.delete("all")
         res = self.corridas.get(modo)
-        cv.create_text(0, 14, text=NOMBRES_ARQ[modo], anchor="w", fill=theme.TINTA,
-                       font=self.f.cuerpo_medio)
+        propio = self.p is not None and modo == self.p.arq
+        if propio:                                     # el carril de la columna, resaltado
+            cv.create_rectangle(1, 1, ANCHO - 1, ALTO_DIAGRAMA - 1, outline=theme.DATOS,
+                                width=2)
+        cv.create_text(6 if propio else 0, 14, anchor="w", fill=theme.TINTA,
+                       font=self.f.cuerpo_medio,
+                       text=nombre_arq(modo, self.p.ventana if self.p else 0) +
+                       (" · el de la columna (igual que en Enlace)" if propio else ""))
         if res is None:
             return
         esc, sc = res.escenario, self.escala
@@ -331,13 +322,9 @@ class PestanaComparar(PaginaDesplazable):
         for ev in esc.eventos:
             if ev.tipo in (TipoEvento.ACK, TipoEvento.NAK):
                 self._respuesta(cv, ev, tm, off, xc)
-            elif ev.tipo is TipoEvento.TEMPORIZADOR:
-                x = E.x_de_t(sc.marcas(ev.t), off)
-                if E.X_BASE <= x <= 1104:
-                    vencido = x <= xc + 0.5
-                    cv.create_oval(x - 4, Y_A - 4, x + 4, Y_A + 4, width=2,
-                                   fill=theme.RESALTADOR if vencido else theme.PAPEL,
-                                   outline=theme.TINTA if vencido else theme.PERDIDA)
+        for i, ev in enumerate(esc.eventos):
+            if ev.tipo is TipoEvento.TEMPORIZADOR:
+                self._temporizador(cv, modo, i, ev, off, xc)
 
         fin = C.tiempo_total(res)                      # cuándo termina este modo
         if self.cursor >= fin - E.EPS and esc.eventos:
@@ -345,8 +332,9 @@ class PestanaComparar(PaginaDesplazable):
             color = theme.ERROR if res.caido else theme.ACK
             if E.X_BASE <= xf <= 1104:
                 cv.create_line(xf, 32, xf, 120, fill=color, width=2, dash=(4, 3))
-            cv.create_text(1112, 14, anchor="e", fill=color, font=self.f.cuerpo_medio,
-                           text=(f"Enlace caído a los {sc.texto(fin)}" if res.caido
+            cv.create_text(1108 if propio else 1112, 14, anchor="e", fill=color,
+                           font=self.f.cuerpo_medio,
+                           text=(self._texto_caida(modo, sc, fin) if res.caido
                                  else f"Terminó en {sc.texto(fin)}"))
 
         # tapa lo que se sale por la izquierda, sin cortar los descendentes del título (la "y")
@@ -364,6 +352,42 @@ class PestanaComparar(PaginaDesplazable):
                            font=self.f.cuerpo, justify="center",
                            text=(f"El enlace cayó en {sc.texto(fin)}, antes de este tramo"
                                  if res.caido else f"Terminó en {sc.texto(fin)}, antes de este tramo"))
+
+    def _texto_caida(self, modo: str, sc, fin: float) -> str:
+        """Cuándo se rindió A y cuándo termina la trama que ya iba en el canal."""
+        rinde = next((v.t_vence for v in self._venc.get(modo, {}).values() if v.se_rinde), None)
+        if rinde is None:
+            return f"Enlace caído a los {sc.texto(fin)}"
+        return f"A se rindió a los {sc.texto(rinde)} · termina a los {sc.texto(fin)}"
+
+    def _temporizador(self, cv: tk.Canvas, modo: str, i: int, ev, off: float,
+                      xc: float) -> None:
+        """Igual que en el Enlace, en pequeño: tramo punteado hasta el vencimiento, la marca en
+        A y, en el último de un enlace caído, la marca roja "A se rinde"."""
+        sc = self.escala
+        v = self._venc.get(modo, {}).get(i)
+        x = E.x_de_t(sc.marcas(ev.t), off)
+        x0 = E.x_de_t(sc.marcas(v.t_inicio), off) if v is not None else x
+        if x < E.X_BASE or x0 > 1104:
+            return
+        rinde = v is not None and v.se_rinde
+        vencido = x <= xc + 0.5
+        if v is not None:
+            y = Y_A - 4 - 3 * min(self._carril.get(modo, {}).get(i, 0), 3)
+            a, b = max(x0, E.X_BASE), min(x, 1104)
+            corrido = min(b, max(a, xc))
+            if b > corrido:
+                cv.create_line(corrido, y, b, y, fill=theme.PERDIDA, width=1, dash=(2, 3))
+            if corrido > a:
+                cv.create_line(a, y, corrido, y, fill=theme.ERROR if rinde else theme.TINTA2,
+                               width=1, dash=(2, 3))
+        if x <= 1104:
+            r = 5 if rinde else 4
+            cv.create_oval(x - r, Y_A - r, x + r, Y_A + r, width=2,
+                           fill=(theme.ERROR if rinde else theme.RESALTADOR) if vencido
+                           else theme.PAPEL,
+                           outline=theme.ERROR if rinde else
+                           theme.TINTA if vencido else theme.PERDIDA)
 
     def _trama(self, cv: tk.Canvas, esc, ev, tm: E.Tiempos, off: float, xc: float) -> None:
         sc = self.escala
@@ -426,17 +450,24 @@ class PestanaComparar(PaginaDesplazable):
                            b[0] + 5, b[1] - 5, fill=theme.PERDIDA, width=2)
 
     def _dibujar_tarjetas(self) -> None:
-        mejor = C.mas_rapido(self.resumen) if self.resumen else None
+        """Una tarjeta por modo con los números de la corrida animada; el promedio de varias
+        corridas va en una línea al pie (solo con ruido aleatorio)."""
+        mejor = C.mas_rapido_corrida(self.cifras) if self.cifras else None
+        promedia = self.p is not None and self.p.caso == casos.ALEATORIO
         for modo in MODOS:
             cv = self.tarjetas[modo]
             cv.delete("all")
-            cv.create_text(14, 18, text=NOMBRES_ARQ[modo], anchor="w", fill=theme.TINTA,
+            titulo = nombre_arq(modo, self.p.ventana if self.p else 0)
+            cv.create_text(14, 18, text=titulo, anchor="w", fill=theme.TINTA,
                            font=self.f.cuerpo_medio)
-            r = self.resumen.get(modo) if self.resumen else None
-            if r is None:
+            c = self.cifras.get(modo)
+            propio = self.p is not None and modo == self.p.arq
+            boton = self.b_usar[modo]
+            if c is None:
+                boton.configure(state="disabled")
+                cv.create_window(ANCHO_TARJETA - 14, ALTO_TARJETA - 22, window=boton, anchor="e")
                 cv.create_text(14, 70, anchor="w", fill=theme.TINTA2, font=self.f.cuerpo,
-                               text=f"Calculando el promedio de\n{self.n_corridas} corridas…",
-                               width=ANCHO_TARJETA - 28)
+                               text="Calculando la corrida…", width=ANCHO_TARJETA - 28)
                 continue
             if modo == mejor:
                 ancho = self.f.etiqueta_medio.measure("Más rápido") + 14
@@ -444,27 +475,34 @@ class PestanaComparar(PaginaDesplazable):
                                     fill=theme.RESALTADOR, outline="")
                 cv.create_text(ANCHO_TARJETA - 14 - ancho / 2, 18, text="Más rápido",
                                fill=theme.TINTA, font=self.f.etiqueta_medio)
-            tiempo = formato_tiempo(r.tiempo_total_s)
-            cv.create_text(14, 54, text=tiempo, anchor="w", fill=theme.TINTA, font=self.f.cifra)
+            cv.create_text(14, 54, text=formato_tiempo(c.tiempo_s), anchor="w",
+                           fill=theme.TINTA, font=self.f.cifra)
             cv.create_text(14, 80, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
-                           text=f"Tiempo total, promedio de {r.corridas} corridas")
-            filas = [("Eficiencia", f"{r.eficiencia:.0%}"),
-                     ("Retransmisiones", f"{r.retransmisiones:.1f}"),
-                     ("Temporizadores", f"{r.timeouts:.1f}"),
-                     ("Tramas enviadas", f"{r.tramas_enviadas:.1f}"),
-                     ("Entrega correcta", f"{r.entrega:.0%}")]
+                           text="Tiempo total de la corrida animada")
+            filas = [("Eficiencia", f"{c.eficiencia:.0%}"),
+                     ("Retransmisiones", str(c.retransmisiones)),
+                     ("Temporizadores vencidos", str(c.vencidos)),
+                     ("Tramas enviadas", str(c.tramas_enviadas)),
+                     ("Entrega correcta", "sí" if c.correcta else "no")]
             for i, (nombre, valor) in enumerate(filas):
                 y = 104 + 15 * i
                 cv.create_text(14, y, text=nombre, anchor="w", fill=theme.TINTA2,
                                font=self.f.etiqueta)
                 cv.create_text(ANCHO_TARJETA - 14, y, text=valor, anchor="e", fill=theme.TINTA,
                                font=self.f.dato)
-            propia = self.corridas.get(modo)
-            if r.fallos:
-                cv.create_text(14, 186, anchor="w", fill=theme.ERROR, font=self.f.etiqueta_medio,
-                               width=ANCHO_TARJETA - 28,
-                               text=f"Enlace caído en {r.fallos} de {r.corridas} corridas "
-                                    "(su tiempo cuenta hasta la caída)")
-            elif propia is not None:
-                cv.create_text(14, 186, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
-                               text=f"En la animación: {formato_tiempo(C.tiempo_total(propia))}")
+            r = self.resumen.get(modo) if self.resumen else None
+            if promedia:
+                if r is None:
+                    pie = f"Calculando el promedio de {self.n_corridas} corridas…"
+                else:
+                    pie = (f"Promedio de {r.corridas} corridas: {formato_tiempo(r.tiempo_total_s)}"
+                           f" · {r.eficiencia:.0%} de eficiencia"
+                           + (f" · caído en {r.fallos}" if r.fallos else ""))
+                cv.create_text(14, 184, anchor="w", fill=theme.TINTA2, font=self.f.etiqueta,
+                               text=pie, width=ANCHO_TARJETA - 28)
+            if c.se_rinde is not None:
+                cv.create_text(14, ALTO_TARJETA - 22, anchor="w", fill=theme.ERROR,
+                               font=self.f.etiqueta_medio, width=ANCHO_TARJETA - 190,
+                               text=f"A se rinde en la trama {c.se_rinde}")
+            boton.configure(state="disabled" if propio else "normal")
+            cv.create_window(ANCHO_TARJETA - 14, ALTO_TARJETA - 22, window=boton, anchor="e")

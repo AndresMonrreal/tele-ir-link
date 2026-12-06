@@ -22,7 +22,6 @@ ERROR = "#BE2F1E"
 ERROR_SUAVE = "#FAE7E4"
 PERDIDA = "#8B939D"
 RESALTADOR = "#FFE45C"
-AMBAR = "#B26A00"            # tercera serie de las gráficas
 
 # Osciloscopio
 OSC_FONDO = "#0F1922"
@@ -53,6 +52,34 @@ def activar_dpi_awareness() -> None:
             ctypes.windll.user32.SetProcessDPIAware()
         except (AttributeError, OSError):
             pass
+
+
+def area_util(root: tk.Misc) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
+    """((x, y, ancho, alto) de la pantalla sin la barra de tareas, (ancho, alto) que el marco
+    de Windows suma a la ventana: título y bordes)."""
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+            area, marco = wintypes.RECT(), wintypes.RECT()
+            u = ctypes.windll.user32
+            if u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0) and                     u.AdjustWindowRectExForDpi(ctypes.byref(marco), 0x00CF0000, False, 0,
+                                               u.GetDpiForSystem()):
+                return ((area.left, area.top, area.right - area.left, area.bottom - area.top),
+                        (marco.right - marco.left, marco.bottom - marco.top))
+        except (AttributeError, OSError):
+            pass
+    return (0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 40), (0, 40)
+
+
+def geometria_ventana(area: tuple[int, int, int, int], marco: tuple[int, int]) -> str:
+    """1440x960 centrada en el área útil; si no cabe con su marco, se reduce. Así la barra de
+    tareas nunca tapa la parte de abajo."""
+    x0, y0, ancho_area, alto_area = area
+    ancho = min(ANCHO_VENTANA, ancho_area)
+    alto = min(ALTO_VENTANA, alto_area - marco[1])
+    x = x0 + max((ancho_area - ancho - marco[0]) // 2, 0)
+    y = y0 + max((alto_area - alto - marco[1]) // 2, 0)
+    return f"{ancho}x{alto}+{x}+{y}"
 
 
 @dataclass
@@ -103,6 +130,12 @@ def configurar_ttk(root: tk.Misc, fuentes: Fuentes) -> None:
                          arrowcolor=TINTA2, arrowsize=12, padding=(0, 2), relief="flat")
         estilo.map(nombre, fieldbackground=[("readonly", PANEL), ("focus", PANEL)],
                    bordercolor=[("focus", TINTA2)], foreground=[("disabled", TINTA2)])
+    for orientacion in ("Vertical", "Horizontal"):
+        nombre = f"Pagina.{orientacion}.TScrollbar"
+        estilo.configure(nombre, background=PERDIDA, troughcolor=REGLA_SUAVE,
+                         bordercolor=REGLA, lightcolor=PERDIDA, darkcolor=PERDIDA,
+                         arrowcolor=TINTA, arrowsize=16, gripcount=0)
+        estilo.map(nombre, background=[("pressed", TINTA), ("active", TINTA2)])
     root.option_add("*TCombobox*Listbox.font", fuentes.cuerpo)
     root.option_add("*TCombobox*Listbox.background", PAPEL)
     root.option_add("*TCombobox*Listbox.foreground", TINTA)

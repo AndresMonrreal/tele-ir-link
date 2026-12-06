@@ -109,7 +109,8 @@ def test_no_guiado_pierde_6_db_al_doblar_la_distancia():
     assert ir.perdida_db(2.0) - ir.perdida_db(1.0) == pytest.approx(6.02, abs=0.01)
 
 
-@pytest.mark.parametrize("clave", list(MEDIOS))
+# "enlace" (el de la interfaz) no atenúa a propósito: ahí la distancia solo cambia el retardo
+@pytest.mark.parametrize("clave", [c for c in MEDIOS if c != "enlace"])
 def test_mas_distancia_mas_errores(clave):
     m = MEDIOS[clave]
     d = m.distancia_tipica_m

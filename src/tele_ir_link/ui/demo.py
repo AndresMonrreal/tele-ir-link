@@ -4,31 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tele_ir_link.canal import ConfigRuido
+from tele_ir_link.arq import NIVELES_RUIDO  # noqa: F401  (las pruebas lo toman de aquí)
 
 if TYPE_CHECKING:
-    from tele_ir_link.ui.escena import EscenaTrama
     from tele_ir_link.eventos import Escenario
-    from tele_ir_link.ui.parametros import Parametros
 
-# Los nombres y valores por defecto de la columna viven en ui/parametros.py y los niveles de
-# ruido en arq.py; aquí solo se reexportan para las pruebas.
-from tele_ir_link.ui.parametros import (  # noqa: E402
-    ARQ_DEFECTO, DETECCION_DEFECTO, FRAGMENTO_DEFECTO, MENSAJE_DEFECTO, NIVELES_RUIDO,
-    NOMBRES_ARQ, NOMBRES_DETECCION, RUIDO_DEFECTO, VENTANA_DEFECTO)
+# FRAGMENTO_DEFECTO también se reexporta: lo usa test_ui_parametros.
+from tele_ir_link.ui.parametros import FRAGMENTO_DEFECTO, MENSAJE_DEFECTO  # noqa: E402,F401
 
 MENSAJE_DEMO = MENSAJE_DEFECTO
 
 
-# --- escena de la pestaña "Señal y errores" (maqueta)
-# TODO: la trama real (enviada y recibida) vendrá del ARQ cuando llegue a main.
-EVENTO_DEMO = (7, 20)
-SEQ_DEMO = 3
+# --- el daño de la maqueta
 ERROR_DEMO = {4: 0x1E, 5: 0xF0}  # XOR sobre los datos[4] y datos[5]
-
-
-def fragmento_de(mensaje: bytes, fragmento: int, indice: int) -> bytes:
-    return mensaje[indice * fragmento:(indice + 1) * fragmento]
 
 
 def aplicar_error_demo(enviada: bytes) -> bytes:
@@ -44,19 +32,6 @@ def aplicar_error_demo(enviada: bytes) -> bytes:
     return bytes(recibida)
 
 
-def escena_demo(p: "Parametros", seq: int = SEQ_DEMO) -> "EscenaTrama":
-    """Trama ``seq`` del mensaje con el error de la maqueta, armada con tramas.py."""
-    from tele_ir_link.canal import MEDIOS
-    from tele_ir_link.tramas import TipoTrama, armar_trama
-    from tele_ir_link.ui.escena import EscenaTrama
-
-    datos = fragmento_de(p.mensaje.encode("utf-8"), p.fragmento, seq)
-    enviada = armar_trama(seq, TipoTrama.DATOS, datos, p.deteccion)
-    t_salida = seq * MEDIOS[p.medio].tiempo_transmision_s(len(enviada))
-    return EscenaTrama(seq, p.deteccion, enviada, aplicar_error_demo(enviada), p.medio,
-                       t_salida)
-
-
 # --- escenario fijo de la pestaña "Enlace" (maqueta)
 # Escenario fijo para probar la lógica de ui/enlace.py sin depender del ARQ.
 MEDIO_DEMO = "par_trenzado_utp"
@@ -66,33 +41,11 @@ VENTANA_DEMO = 4
 FRAGMENTO_DEMO = 12
 DETECCION_DEMO = "crc"
 ETIQUETA_CHECK = {"ninguno": "Sin detección", "vrc": "VRC", "lrc": "LRC",
-                  "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}   # igual que enlace.NOMBRES_CHECK
+                  "crc": "CRC", "hamming": "Hamming"}   # igual que enlace.NOMBRES_CHECK
 
 # (seq, estado) en orden de salida, ranuras seguidas: 3 dañada, 4 perdida, 5 descartada
 ENVIOS_DEMO = [(0, "ok"), (1, "ok"), (2, "ok"), (3, "danada"), (4, "perdida"),
                (5, "descartada"), (3, "ok"), (4, "ok"), (5, "ok"), (6, "ok"), (7, "ok")]
-
-
-def diferencias_con_demo(p: "Parametros") -> list[str]:
-    """Nombres de los parámetros de la columna que no coinciden con el escenario demo."""
-    from tele_ir_link.canal import Sentido
-
-    dif = []
-    if p.medio != MEDIO_DEMO or abs(p.distancia_m - DISTANCIA_DEMO) > 1.0:
-        dif.append("medio")
-    if p.sentido is not Sentido.DUPLEX:
-        dif.append("sentido")
-    if p.arq != ARQ_DEMO:
-        dif.append("ARQ")
-    if p.ventana != VENTANA_DEMO:
-        dif.append("ventana")
-    if p.fragmento != FRAGMENTO_DEMO:
-        dif.append("fragmento")
-    if p.deteccion != DETECCION_DEMO:
-        dif.append("detección")
-    if p.mensaje != MENSAJE_DEMO:
-        dif.append("mensaje")
-    return dif
 
 
 def escenario_demo() -> "Escenario":

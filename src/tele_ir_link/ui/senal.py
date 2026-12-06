@@ -48,6 +48,7 @@ NRZ_L_SATELITE = Perfil("NRZ-L (banda base)", -1.0, 1.0, NRZ_L.regla, NRZ_L.umbr
                         "señal en banda base; la modulación de la portadora no se simula")
 
 PERFIL_POR_MEDIO: dict[str, Perfil] = {
+    "enlace": NRZ_L,
     "par_trenzado_utp": NRZ_L,
     "par_trenzado_stp": NRZ_L,
     "coaxial": NRZ_L,
@@ -120,6 +121,22 @@ def ruido_sigma(snr_db: float | None) -> float:
     return min(max(0.5 * GANANCIA * 10 ** (-snr_db / 20), 0.03), 0.3)
 
 
+# ruido ilustrativo con el medio de simulación: (desviación base, cuánto crece en la ráfaga)
+FACTOR_ZONA = 2.6
+SIGMA_BLANCO = {"bajo": 0.07, "medio": 0.11, "alto": 0.16}
+SIGMA_QUIETO = 0.03
+FACTOR_ZONA_IMPULSO = 11.0
+
+
+def ruido_de_columna(tipo: str, nivel: str) -> tuple[float, float]:
+    """El blanco ensucia toda la traza; el impulso la deja quieta salvo en la ráfaga."""
+    if nivel == "sin ruido":
+        return SIGMA_QUIETO, 1.0
+    if tipo == "blanco":
+        return SIGMA_BLANCO[nivel], FACTOR_ZONA
+    return SIGMA_QUIETO, FACTOR_ZONA_IMPULSO
+
+
 def _suave(x: float) -> float:
     x = min(max(x, 0.0), 1.0)
     return x * x * (3 - 2 * x)
@@ -127,7 +144,8 @@ def _suave(x: float) -> float:
 
 def senal_recibida(bits_rec: list[int], perfil: Perfil, *, sigma: float,
                    zona: tuple[int, int] | None = None, semilla: int = 0,
-                   muestras_por_bit: int = MUESTRAS_POR_BIT) -> list[float]:
+                   muestras_por_bit: int = MUESTRAS_POR_BIT,
+                   factor_zona: float = FACTOR_ZONA) -> list[float]:
     """Muestras de la señal que llega a B (len = bits * muestras_por_bit).
 
     Sigue el nivel de cada bit recibido (con una rampa corta en cada flanco) más ruido.
@@ -145,7 +163,7 @@ def senal_recibida(bits_rec: list[int], perfil: Perfil, *, sigma: float,
     for b, nivel in enumerate(niveles):
         previo = niveles[b - 1] if b else nivel
         en_zona = zona is not None and zona[0] <= b <= zona[1]
-        s = sigma * (2.6 if en_zona else 1.0) * perfil.mitad
+        s = sigma * (factor_zona if en_zona else 1.0) * perfil.mitad
         for k in range(muestras_por_bit):
             f = k / muestras_por_bit                      # 0..1 dentro del bit
             base = previo + (nivel - previo) * _suave(f / 0.12)
@@ -164,12 +182,6 @@ def senal_recibida(bits_rec: list[int], perfil: Perfil, *, sigma: float,
 
 def indice_centro(bit: int, muestras_por_bit: int = MUESTRAS_POR_BIT) -> int:
     return bit * muestras_por_bit + muestras_por_bit // 2
-
-
-def leer_bits(muestras: list[float], perfil: Perfil, n_bits: int,
-              muestras_por_bit: int = MUESTRAS_POR_BIT) -> list[int]:
-    return [muestrear(muestras[indice_centro(b, muestras_por_bit)], perfil)
-            for b in range(n_bits)]
 
 
 # --- tiempo
@@ -199,10 +211,6 @@ def ventana_bits(primer_byte: int, n_bytes: int) -> tuple[int, int]:
 
 def duracion_bit_s(velocidad_bps: float) -> float:
     return 1.0 / velocidad_bps
-
-
-def x_de_bit(t_bits: float, x0: float = 120.0, ancho_bit: float = 61.0) -> float:
-    return x0 + ancho_bit * t_bits
 
 
 def y_de_nivel(valor: float, perfil: Perfil, cy: float, amplitud: float = 24.0) -> float:

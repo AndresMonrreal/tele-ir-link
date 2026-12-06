@@ -61,8 +61,8 @@ class Evento:
     seq: int
     estado: Estado
     descripcion: str            # frase corta para la bitácora
-    enviada: bytes | None = None    # trama de DATOS tal como salió de A
-    recibida: bytes | None = None   # trama de DATOS tal como llegó a B (None si se perdió)
+    enviada: bytes | None = None    # trama (DATOS, ACK o NAK) tal como salió de su emisor
+    recibida: bytes | None = None   # tal como llegó al otro extremo (None si se perdió)
     # Solo DATOS: B la aceptó (la verificación no la detectó, o Hamming la corrigió mal) y su
     # contenido no es el que salió de A. Su ``estado`` sigue siendo DANADA; este campo dice que,
     # además, B se la quedó. Una trama dañada que B descartó (fuera de orden) no lo lleva.

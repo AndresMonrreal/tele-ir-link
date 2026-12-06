@@ -7,7 +7,7 @@ un canal perfecto que solo aplica el daño elegido a la primera copia de la tram
 import pytest
 
 from tele_ir_link import arq
-from tele_ir_link.canal import ConfigRuido, Sentido
+from tele_ir_link.canal import ConfigRuido
 from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.experimentos import comparar_modos
 from tele_ir_link.tramas import TipoTrama
@@ -61,20 +61,17 @@ def canal_con_dano(monkeypatch):
     return plan
 
 
-def _simular(modo, sentido, metodo):
-    return arq.simular(MENSAJE, modo, metodo, None, 1, sentido=sentido, tam_fragmento=FRAGMENTO)
+def _simular(modo, metodo):
+    return arq.simular(MENSAJE, modo, metodo, None, 1, tam_fragmento=FRAGMENTO)
 
 
 # ------------------------------------------------------------------ la lógica de la pantalla
 
-@pytest.mark.parametrize("sentido", list(Sentido))
 @pytest.mark.parametrize("modo", arq.MODOS)
 @pytest.mark.parametrize("metodo, dano", CASOS)
-def test_la_trama_aceptada_con_error_se_marca_y_se_dice(canal_con_dano, modo, sentido,
-                                                       metodo, dano):
+def test_la_trama_aceptada_con_error_se_marca_y_se_dice(canal_con_dano, modo, metodo, dano):
     canal_con_dano["dano"] = dano
-    recibido, stats, esc = _simular(modo, sentido, metodo)
-    simplex = sentido is Sentido.SIMPLEX
+    recibido, stats, esc = _simular(modo, metodo)
     assert recibido != MENSAJE and len(recibido) == len(MENSAJE)
 
     marcadas = [e for e in esc.eventos if e.aceptada_con_error]
@@ -83,15 +80,12 @@ def test_la_trama_aceptada_con_error_se_marca_y_se_dice(canal_con_dano, modo, se
 
     fin = E.duracion_total(esc)
     assert E.con_error(esc, fin) == [K]
-    estados = E.estados_fragmentos(esc, fin, simplex)
+    estados = E.estados_fragmentos(esc, fin)
     assert estados[K] == E.ENTREGADA_CON_ERROR
     assert estados[0] != E.ENTREGADA_CON_ERROR and estados[2] != E.ENTREGADA_CON_ERROR
 
-    texto = E.texto_receptor(esc, fin, simplex)
-    if simplex:
-        assert texto.startswith("B recibió 3 de 3 tramas (15 de 15 bytes)")
-    else:
-        assert texto.startswith("B recibió 15 de 15 bytes")
+    texto = E.texto_receptor(esc, fin)
+    assert texto.startswith("B recibió 15 de 15 bytes")
     assert "la trama 1 llegó alterada sin detectarse" in texto
     assert "espera" not in texto
 
@@ -104,7 +98,7 @@ def test_la_trama_aceptada_con_error_se_marca_y_se_dice(canal_con_dano, modo, se
 def test_antes_de_que_llegue_la_trama_alterada_el_texto_no_la_menciona(
         canal_con_dano, modo, metodo, dano):
     canal_con_dano["dano"] = dano
-    _, _, esc = _simular(modo, Sentido.DUPLEX, metodo)
+    _, _, esc = _simular(modo, metodo)
     llegada = next(e for e in esc.eventos
                    if e.tipo is TipoEvento.DATOS and e.seq == K).t
     antes = E.texto_receptor(esc, llegada - 1e-9)
@@ -116,7 +110,7 @@ def test_antes_de_que_llegue_la_trama_alterada_el_texto_no_la_menciona(
 @pytest.mark.parametrize("modo", arq.MODOS)
 @pytest.mark.parametrize("metodo", ["vrc", "hamming"])
 def test_sin_dano_todo_es_correcto(canal_con_dano, modo, metodo):
-    recibido, _, esc = _simular(modo, Sentido.DUPLEX, metodo)
+    recibido, _, esc = _simular(modo, metodo)
     fin = E.duracion_total(esc)
     assert E.con_error(esc, fin) == []
     assert not any(e.aceptada_con_error for e in esc.eventos)
@@ -171,7 +165,6 @@ def _textos(cv):
 def _al_final(app, res):
     pag = app.enlace
     pag.mostrar(res)
-    pag.rep.cancelar()
     pag.cursor = pag.t_total
     pag._dibujar_fragmentos()
     return pag
@@ -180,8 +173,8 @@ def _al_final(app, res):
 @pytest.mark.parametrize("metodo, dano", CASOS)
 def test_pestana_enlace_marca_el_error_al_terminar(app, canal_con_dano, metodo, dano):
     canal_con_dano["dano"] = dano
-    recibido, stats, esc = _simular(arq.RETROCEDA_N, Sentido.DUPLEX, metodo)
-    pag = _al_final(app, Resultado(esc, stats, recibido, Sentido.DUPLEX))
+    recibido, stats, esc = _simular(arq.RETROCEDA_N, metodo)
+    pag = _al_final(app, Resultado(esc, stats, recibido))
     textos = _textos(pag.cvm)
     assert any("B recibió 15 de 15 bytes, pero la trama 1 llegó alterada sin detectarse" in t
                for t in textos)
@@ -197,8 +190,8 @@ def test_pestana_enlace_marca_el_error_al_terminar(app, canal_con_dano, metodo, 
 
 
 def test_pestana_enlace_indicador_correcto_y_solo_al_final(app, canal_con_dano):
-    recibido, stats, esc = _simular(arq.RETROCEDA_N, Sentido.DUPLEX, "hamming")
-    pag = _al_final(app, Resultado(esc, stats, recibido, Sentido.DUPLEX))
+    recibido, stats, esc = _simular(arq.RETROCEDA_N, "hamming")
+    pag = _al_final(app, Resultado(esc, stats, recibido))
     assert "Mensaje correcto" in _textos(pag.cvm)
     assert not any("alterada" in t for t in _textos(pag.cvm))
     pag.cursor = pag.t_total / 2                      # a la mitad todavía no hay veredicto
@@ -207,15 +200,10 @@ def test_pestana_enlace_indicador_correcto_y_solo_al_final(app, canal_con_dano):
                    for t in _textos(pag.cvm))
 
 
-def test_pestana_enlace_estado_final_dice_con_errores(app, canal_con_dano):
+def test_el_estado_final_dice_con_errores(app, canal_con_dano):
     canal_con_dano["dano"] = _vrc_dos_bits_en_un_byte
-    estados = []
-    app.enlace.al_estado = estados.append
-    recibido, stats, esc = _simular(arq.PARE_ESPERA, Sentido.DUPLEX, "vrc")
-    pag = app.enlace
-    pag.mostrar(Resultado(esc, stats, recibido, Sentido.DUPLEX))
-    pag.rep.cancelar()
-    pag.rep.progreso = 1.0
-    pag.rep.reproduciendo = False
-    pag._iconos()
-    assert estados[-1] == "Completo, con errores"
+    recibido, stats, esc = _simular(arq.PARE_ESPERA, "vrc")
+    app.transmision.cargar(Resultado(esc, stats, recibido),
+                           app.columna.parametros())
+    app.transmision.ir_a(len(esc.eventos))
+    assert app.v_estado.get() == "Completo, con errores"

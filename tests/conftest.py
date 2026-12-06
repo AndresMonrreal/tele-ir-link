@@ -18,7 +18,8 @@ class RelojFalso:
 
 @pytest.fixture
 def app():
-    """La ventana de la app, sin ciclos pendientes de arranque; se omite sin pantalla."""
+    """La ventana de la app con su primera simulación cargada y el reloj en pausa al inicio; se
+    omite sin pantalla."""
     import tkinter
 
     from tele_ir_link.ui.app import App
@@ -27,18 +28,27 @@ def app():
     except tkinter.TclError:
         pytest.skip("sin pantalla")
     a.update()
-    for pagina in (a.senal, a.asincrona):
-        if pagina._debounce is not None:      # el redibujado diferido del arranque
-            pagina.after_cancel(pagina._debounce)
-            pagina._debounce = None
-        pagina._aplicar()
-        pagina.rep.cancelar()
-    a.enlace.esperar_simulacion()      # la simulación en su hilo, ya terminada
-    a.enlace.rep.cancelar()
+    a.esperar_simulacion()           # la simulación en su hilo, ya terminada
+    a.transmision.repetir()          # al inicio y en pausa: las pruebas mueven el reloj a mano
+    a.transmision.alternar()
+    a.update()
     yield a
     a.destroy()
     import gc
     gc.collect()               # que las variables de Tk se liberen aquí y no en un hilo de simulación
+
+
+@pytest.fixture
+def cambiar(app):
+    """Como un cambio de la columna, pero con valores que la columna ya no ofrece (otro medio):
+    las pestañas todavía los saben dibujar."""
+
+    def _cambiar(**cambios):
+        from dataclasses import replace
+
+        app._al_cambiar(replace(app.columna.parametros(), **cambios))
+
+    return _cambiar
 
 
 @pytest.fixture
@@ -47,39 +57,74 @@ def reloj():
 
 
 @pytest.fixture
-def paso(reloj):
-    """Avanza un reproductor a mano: mueve el reloj falso y corre un solo ciclo."""
+def usar_reloj(app, reloj):
+    """Pone el reloj falso en la ventana."""
 
-    def _paso(pagina, segundos):
-        reloj.avanzar(segundos)
-        pagina.rep._tick()
-        pagina.rep.cancelar()        # el ciclo se reprograma con after(); aquí no corre solo
-
-    return _paso
-
-
-@pytest.fixture
-def usar_reloj(reloj):
-    """Pone el reloj falso en el reproductor de una pestaña."""
-
-    def _usar(pagina):
-        pagina.rep.cancelar()
-        pagina.rep.reloj = reloj
+    def _usar():
+        app.detener_reloj()
+        app.reloj = reloj
+        app._t = reloj()
 
     return _usar
 
 
 @pytest.fixture
-def poner_demo():
-    """Pone en la pestaña Enlace el escenario fijo de la demo (20 eventos, UTP a 100 m)."""
+def paso(app, reloj):
+    """Avanza la transmisión a mano: mueve el reloj falso y corre un solo ciclo."""
 
-    def _poner(pagina):
+    def _paso(segundos):
+        reloj.avanzar(segundos)
+        app._tick()
+        app.detener_reloj()          # el ciclo se reprograma con after(); aquí no corre solo
+
+    return _paso
+
+
+def _cargar(app, resultado):
+    app.transmision.cargar(resultado, app.columna.parametros())
+    if app.transmision.reproduciendo:
+        app.transmision.alternar()
+    app.update()
+
+
+@pytest.fixture
+def poner_demo(app):
+    """Carga el escenario fijo de la demo (20 eventos, UTP a 100 m), en pausa al inicio."""
+
+    def _poner():
         from tele_ir_link.arq import Estadisticas
-        from tele_ir_link.canal import Sentido
         from tele_ir_link.ui import demo
         from tele_ir_link.ui.simulacion import Resultado
 
-        pagina.mostrar(Resultado(demo.escenario_demo(), Estadisticas(), b"", Sentido.DUPLEX))
-        pagina.rep.cancelar()
+        _cargar(app, Resultado(demo.escenario_demo(), Estadisticas(), b""))
+
+    return _poner
+
+
+@pytest.fixture
+def poner_trama(app):
+    """Hace que la transmisión sea una sola trama inventada y la deja en foco (``None``: una
+    transmisión sin tramas)."""
+
+    def _poner(escena):
+        from tele_ir_link.arq import Estadisticas
+        from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento
+        from tele_ir_link.ui.simulacion import Resultado
+
+        eventos, mensaje, fragmento = [], b"", 1
+        metodo, medio, distancia = "crc", "enlace", 100.0
+        if escena is not None:
+            estado = (Estado.PERDIDA if escena.recibida is None else
+                      Estado.OK if escena.recibida == escena.enviada else Estado.DANADA)
+            eventos = [Evento(2e-6, escena.t_salida_s, Direccion.A_B, escena.tipo, escena.seq,
+                              estado, "trama de prueba", escena.enviada, escena.recibida)]
+            fragmento = max(escena.enviada[3], 1)
+            mensaje = escena.enviada[4:4 + escena.enviada[3]] * (escena.seq + 1)
+            metodo, medio = escena.metodo, escena.medio
+            distancia = escena.distancia_m or distancia
+        esc = Escenario(eventos, mensaje, fragmento, metodo, "retroceda_n", 4, medio, distancia)
+        _cargar(app, Resultado(esc, Estadisticas(), b""))
+        app.transmision.ir_a(len(eventos))
+        app.update()
 
     return _poner

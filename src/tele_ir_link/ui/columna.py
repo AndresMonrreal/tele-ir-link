@@ -1,4 +1,4 @@
-"""Columna izquierda: parámetros de canal y protocolo, y el mensaje."""
+"""Columna izquierda: caso, ruido, retardo, protocolo y mensaje."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
-from tele_ir_link.canal import MEDIOS, Sentido
+from tele_ir_link.canal import MEDIOS, ConfigRuido
 from tele_ir_link.tramas import METODOS
-from tele_ir_link.ui import theme
+from tele_ir_link.ui import casos, theme
 from tele_ir_link.ui import parametros as P
+from tele_ir_link.ui.tabs.base import al_girar_rueda, desplazar
 
 MARGEN = 24
 
@@ -24,17 +25,16 @@ class Columna(tk.Frame):
         self.al_cambiar = al_cambiar
         self._construyendo = True
 
-        self.v_etiqueta_perdida = tk.StringVar(value=P.ETIQUETA_PERDIDA)
-        self.v_medio = tk.StringVar(value=next(iter(MEDIOS.values())).nombre)
+        self.v_caso = tk.StringVar(value=casos.NOMBRES_CASO[casos.ALEATORIO])
+        self.v_tipo_ruido = tk.StringVar(value=P.TIPOS_RUIDO[P.TIPO_RUIDO_DEFECTO])
         self.v_ruido = tk.StringVar(value=P.RUIDO_DEFECTO.capitalize())
+        self.v_retardo = tk.StringVar(value=P.NOMBRES_RETARDO[P.RETARDO_DEFECTO])
         self.v_deteccion = tk.StringVar(value=P.NOMBRES_DETECCION[P.DETECCION_DEFECTO])
         self.v_arq = tk.StringVar(value=P.NOMBRES_ARQ[P.ARQ_DEFECTO])
         self.v_ventana = tk.StringVar(value=str(P.VENTANA_DEFECTO))
         self.v_fragmento = tk.StringVar(value=str(P.FRAGMENTO_DEFECTO))
-        self.sentido = Sentido.DUPLEX
-        self.v_distancia = tk.StringVar()
         self.v_calc: dict[str, tk.StringVar] = {
-            k: tk.StringVar() for k in ("snr", "perdida", "ber", "prop", "trans", "a")}
+            k: tk.StringVar() for k in ("prop", "trans", "a")}
         self.v_conteo = tk.StringVar()
 
         # Botón fijo abajo; el resto va en un lienzo con desplazamiento (pantallas chicas).
@@ -51,66 +51,37 @@ class Columna(tk.Frame):
         self._ventana_cuerpo = self.lienzo.create_window(0, 0, window=self.cuerpo, anchor="nw")
         self.cuerpo.bind("<Configure>", self._ajustar_scroll)
         self.lienzo.bind("<Configure>", self._ajustar_scroll)
-        self.bind_all("<MouseWheel>", self._rueda, add="+")
+        al_girar_rueda(self.bind_all, self._rueda)
 
         self._construir()
-        self._al_cambiar_medio()
+        self._construyendo = False
+        self._emitir()
 
     # ------------------------------------------------------------ construcción
     def _construir(self) -> None:
         c = self.cuerpo
         self._titulo(c, "Canal", pady=(24, 8))
 
-        self._fila_combo(c, "Medio", self.v_medio, [m.nombre for m in MEDIOS.values()],
-                         self._al_cambiar_medio)
-
-        fila = tk.Frame(c, bg=theme.PANEL)
-        fila.pack(fill="x", padx=MARGEN, pady=(8, 4))
-        tk.Label(fila, text="Distancia", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PANEL).pack(side="left")
-        tk.Label(fila, textvariable=self.v_distancia, font=self.f.cuerpo, fg=theme.TINTA,
-                 bg=theme.PANEL).pack(side="right")
-        self.slider = tk.Scale(
-            c, from_=0, to=P.PASOS_SLIDER, orient="horizontal", showvalue=False,
-            command=lambda _v: self._emitir(), bg=theme.TINTA, troughcolor=theme.REGLA,
-            highlightthickness=0, bd=0, sliderrelief="flat", sliderlength=10, width=6,
-            activebackground=theme.TINTA, cursor="hand2")
-        self.slider.pack(fill="x", padx=MARGEN, pady=(0, 6))
-
-        tk.Label(c, text="Sentido", font=self.f.etiqueta, fg=theme.TINTA2, bg=theme.PANEL,
-                 anchor="w").pack(fill="x", padx=MARGEN, pady=(10, 4))
-        seg = tk.Frame(c, bg=theme.REGLA)
-        seg.pack(fill="x", padx=MARGEN)
-        self._botones_sentido: dict[Sentido, tk.Label] = {}
-        for i, (s, nombre) in enumerate(P.NOMBRES_SENTIDO.items()):
-            b = tk.Label(seg, text=nombre, font=self.f.etiqueta, pady=7, cursor="hand2")
-            b.grid(row=0, column=i, sticky="nsew", padx=1, pady=1)
-            seg.columnconfigure(i, weight=1, uniform="s")
-            b.bind("<Button-1>", lambda _e, s=s: self._elegir_sentido(s))
-            self._botones_sentido[s] = b
-        self._pintar_sentido()
-
-        self._fila_combo(c, "Ruido extra", self.v_ruido,
-                         [n.capitalize() for n in P.NIVELES_RUIDO], self._emitir,
-                         pady=(14, 0))
+        self._fila_combo(c, "Caso", self.v_caso, list(casos.NOMBRES_CASO.values()),
+                         self._emitir)
+        self.cb_tipo = self._fila_combo(c, "Tipo de ruido", self.v_tipo_ruido,
+                                        list(P.TIPOS_RUIDO.values()), self._emitir)
+        self.cb_nivel = self._fila_combo(c, "Nivel", self.v_ruido,
+                                         [n.capitalize() for n in P.NIVELES], self._emitir)
+        self._fila_combo(c, "Retardo", self.v_retardo, list(P.NOMBRES_RETARDO.values()),
+                         self._emitir)
 
         caja = tk.Frame(c, bg=theme.PAPEL, highlightthickness=1,
                         highlightbackground=theme.REGLA)
         caja.pack(fill="x", padx=MARGEN, pady=(16, 0))
         tk.Label(caja, text="Calculado para este canal", font=self.f.cuerpo_medio,
                  fg=theme.TINTA, bg=theme.PAPEL, anchor="w").pack(fill="x", padx=10, pady=(10, 4))
-        for clave, texto in (("snr", "Relación S/N"), ("perdida", P.ETIQUETA_PERDIDA),
-                             ("ber", "Tasa de error (BER)"), ("prop", "Propagación"),
-                             ("trans", "Transmisión por trama"), ("a", "a = prop. / transm.")):
+        for clave, texto in (("prop", "Propagación"), ("trans", "Transmisión por trama"),
+                             ("a", "a = prop. / transm.")):
             f = tk.Frame(caja, bg=theme.PAPEL)
             f.pack(fill="x", padx=10, pady=1)
-            if clave == "perdida":      # su texto cambia con el medio y puede ocupar dos líneas
-                tk.Label(f, textvariable=self.v_etiqueta_perdida, font=self.f.etiqueta,
-                         fg=theme.TINTA2, bg=theme.PAPEL, justify="left", anchor="w",
-                         wraplength=150).pack(side="left")
-            else:
-                tk.Label(f, text=texto, font=self.f.etiqueta, fg=theme.TINTA2,
-                         bg=theme.PAPEL).pack(side="left")
+            tk.Label(f, text=texto, font=self.f.etiqueta, fg=theme.TINTA2,
+                     bg=theme.PAPEL).pack(side="left")
             tk.Label(f, textvariable=self.v_calc[clave], font=self.f.dato, fg=theme.TINTA,
                      bg=theme.PAPEL).pack(side="right")
         tk.Frame(caja, bg=theme.PAPEL, height=8).pack()
@@ -148,7 +119,7 @@ class Columna(tk.Frame):
                  anchor="w").pack(fill="x", padx=MARGEN, pady=pady)
 
     def _fila_combo(self, c: tk.Misc, etiqueta: str, var: tk.StringVar, valores: list[str],
-                    cmd: Callable[[], None], pady: tuple[int, int] = (0, 0)) -> None:
+                    cmd: Callable[[], None], pady: tuple[int, int] = (0, 0)) -> ttk.Combobox:
         fila = tk.Frame(c, bg=theme.PANEL)
         fila.pack(fill="x", padx=MARGEN, pady=pady)
         tk.Label(fila, text=etiqueta, font=self.f.etiqueta, fg=theme.TINTA2,
@@ -159,6 +130,7 @@ class Columna(tk.Frame):
         cb.pack(side="right")
         cb.bind("<<ComboboxSelected>>", lambda _e: (cb.selection_clear(), cmd()))
         tk.Frame(c, bg=theme.REGLA, height=1).pack(fill="x", padx=MARGEN)
+        return cb
 
     def _fila_spin(self, c: tk.Misc, etiqueta: str, var: tk.StringVar, unidad: str) -> None:
         fila = tk.Frame(c, bg=theme.PANEL)
@@ -180,35 +152,13 @@ class Columna(tk.Frame):
         self.lienzo.itemconfigure(self._ventana_cuerpo, width=self.lienzo.winfo_width())
         self.lienzo.configure(scrollregion=(0, 0, 1, self.cuerpo.winfo_reqheight()))
 
-    def _rueda(self, e: tk.Event) -> None:
+    def _rueda(self, e: tk.Event, delta: int) -> None:
         if self.cuerpo.winfo_reqheight() <= self.lienzo.winfo_height():
             return
-        if str(e.widget).startswith(str(self)):
-            self.lienzo.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        if delta and str(e.widget).startswith(f"{self}."):
+            desplazar(self.lienzo, delta, 40)
 
     # ------------------------------------------------------------ eventos
-    def _clave_medio(self) -> str:
-        return next(k for k, m in MEDIOS.items() if m.nombre == self.v_medio.get())
-
-    def _al_cambiar_medio(self) -> None:
-        """Al cambiar de medio la distancia vuelve a la típica de ese medio."""
-        medio = MEDIOS[self._clave_medio()]
-        self._construyendo = True
-        self.slider.set(P.slider_desde_distancia(medio.distancia_tipica_m, medio))
-        self._construyendo = False
-        self._emitir()
-
-    def _elegir_sentido(self, s: Sentido) -> None:
-        self.sentido = s
-        self._pintar_sentido()
-        self._emitir()
-
-    def _pintar_sentido(self) -> None:
-        for s, b in self._botones_sentido.items():
-            activo = s is self.sentido
-            b.configure(bg=theme.TINTA if activo else theme.PAPEL,
-                        fg=theme.PAPEL if activo else theme.TINTA2)
-
     def _al_editar_texto(self, _e: object) -> None:
         if self.texto.edit_modified():
             self.texto.edit_modified(False)
@@ -221,14 +171,24 @@ class Columna(tk.Frame):
         except ValueError:
             return defecto
 
+    def caso(self) -> str:
+        return next(k for k, n in casos.NOMBRES_CASO.items() if n == self.v_caso.get())
+
     def parametros(self) -> P.Parametros:
-        clave = self._clave_medio()
-        ruido = self.v_ruido.get().lower()
+        caso = self.caso()
+        tipo = next(k for k, n in P.TIPOS_RUIDO.items() if n == self.v_tipo_ruido.get())
+        nivel = self.v_ruido.get().lower()
+        retardo = next(k for k, n in P.NOMBRES_RETARDO.items() if n == self.v_retardo.get())
         mensaje, recortado = P.limitar_mensaje(self.texto.get("1.0", "end-1c"))
+        if caso == casos.ALEATORIO:
+            config = P.config_de_ruido(tipo, nivel)
+        else:                                  # el daño lo pone el caso: ruido apagado
+            nivel, config = "sin ruido", ConfigRuido()
         return P.Parametros(
-            medio=clave,
-            distancia_m=P.distancia_desde_slider(self.slider.get(), MEDIOS[clave]),
-            sentido=self.sentido, ruido=ruido, config_ruido=P.NIVELES_RUIDO[ruido],
+            medio=P.MEDIO_SIMULACION,
+            distancia_m=P.DISTANCIA_RETARDO[retardo],
+            ruido=nivel, config_ruido=config,
+            tipo_ruido=tipo, retardo=retardo, caso=caso,
             deteccion=next(k for k, n in P.NOMBRES_DETECCION.items()
                            if n == self.v_deteccion.get()),
             arq=next(k for k, n in P.NOMBRES_ARQ.items() if n == self.v_arq.get()),
@@ -240,14 +200,12 @@ class Columna(tk.Frame):
     def _emitir(self) -> None:
         if self._construyendo:
             return
+        estado = "readonly" if self.caso() == casos.ALEATORIO else "disabled"
+        for cb in (self.cb_tipo, self.cb_nivel):
+            cb.configure(state=estado)
         p = self.parametros()
         calc = P.calcular_canal(MEDIOS[p.medio], p.distancia_m,
                                 P.tamano_trama(p.fragmento, p.deteccion))
-        self.v_distancia.set(P.formato_distancia(p.distancia_m))
-        self.v_calc["snr"].set(P.formato_db(calc.snr_db))
-        self.v_etiqueta_perdida.set(P.etiqueta_perdida(MEDIOS[p.medio]))
-        self.v_calc["perdida"].set(P.formato_db(calc.perdida_db))
-        self.v_calc["ber"].set(P.formato_ber(calc.ber))
         self.v_calc["prop"].set(P.formato_tiempo(calc.propagacion_s))
         self.v_calc["trans"].set(P.formato_tiempo(calc.transmision_s))
         self.v_calc["a"].set(f"{calc.a:.2f}")
