@@ -6,7 +6,8 @@ Todas las pestañas leen de aquí. ``Transmision`` avisa a quien se suscriba:
 - ``EVENTO``: cambió el número de evento (por la reproducción o por anterior/siguiente).
 - ``TIEMPO``: avanzó el reloj dentro del mismo evento.
 - ``REPRODUCCION``: se pausó, se reanudó o cambió la cámara lenta.
-- ``PASO``: cambió el paso de la animación de Hamming dentro del mismo evento.
+- ``PASO``: cambió el paso de la animación (Hamming o Detección) dentro del mismo evento, o
+  avanzó el progreso dentro de un paso de Detección.
 
 El reloj no usa after() ni mira la hora: la ventana le pasa cuánto tiempo real transcurrió.
 
@@ -25,6 +26,7 @@ from tele_ir_link.eventos import Estado, Evento, TipoEvento
 from tele_ir_link.hamming import distancia_hamming
 from tele_ir_link.tramas import (INICIO, METODOS, TAM_ENCABEZADO, TipoTrama, armar_trama,
                                  leer_trama_detalle)
+from tele_ir_link.ui import deteccion_anim as D
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import hamming_anim as A
 from tele_ir_link.ui import hamming_pasos as H
@@ -37,6 +39,10 @@ EVENTO = "evento"
 TIEMPO = "tiempo"
 REPRODUCCION = "reproduccion"
 PASO = "paso"
+
+# las animaciones paso a paso: la pestaña a la vista pide su guion y el reloj la espera
+HAMMING = "hamming"
+DETECCION = "deteccion"
 
 
 # ------------------------------------------------------------------ qué hace el receptor
@@ -172,12 +178,13 @@ class Transmision:
         self.seg_por_marca = E.SEG_POR_MARCA_DEFECTO  # cámara lenta
         self.t_extra = 0.0                            # el modo más lento, con Comparar a la vista
         self.generacion = 0                           # cuántas simulaciones se han cargado
-        # animación de Hamming: con la pestaña a la vista, el reloj espera en cada evento con
-        # bytes mientras corren los 7 pasos
-        self.pasos_activos = False
+        # animación paso a paso (Hamming o Detección): con la pestaña a la vista, el reloj
+        # espera en cada trama de datos dañada mientras corren los 7 pasos
+        self.guion: str | None = None
         self.paso = A.PASOS                           # paso que se ve (7: el resultado)
         self.retenido = False                         # el reloj espera a que acaben los pasos
         self._seg_paso = 0.0
+        self._duraciones: tuple[float, ...] = ()      # lo que dura cada paso del evento retenido
         self._oyentes: list[Callable[[str], None]] = []
 
     def suscribir(self, oyente: Callable[[str], None]) -> None:
@@ -318,35 +325,60 @@ class Transmision:
             return 1.0
         return min(max((self.t - desde) / (hasta - desde), 0.0), 1.0)
 
-    # -------------------------------------------------------------- pasos de Hamming
-    def activar_pasos(self, si: bool) -> None:
-        """La pestaña Hamming se ve (o ya no): con ella a la vista el reloj espera los pasos."""
-        self.pasos_activos = si
-        if not si and self.retenido:
+    # -------------------------------------------------------------- pasos de las animaciones
+    @property
+    def pasos_activos(self) -> bool:
+        return self.guion is not None
+
+    def activar_pasos(self, si: bool, guion: str = HAMMING) -> None:
+        """Una pestaña con animación se ve (o ya no): con ella a la vista el reloj espera los
+        pasos de su ``guion``."""
+        nuevo = guion if si else None
+        cambia = nuevo != self.guion
+        self.guion = nuevo
+        if cambia and self.retenido:
             self._soltar_pasos()
             self._avisar(PASO)
 
     def _hay_pasos(self) -> bool:
-        """El evento actual es una trama de datos que llegó con bits dañados y Hamming puede
+        """El evento actual es una trama de datos que llegó con bits dañados y la animación puede
         analizar. Las demás (ACK, NAK, tramas sin daño) muestran el resultado y el reloj sigue."""
-        if not self.pasos_activos or self.k == 0:
+        if self.guion is None or self.k == 0:
             return False
         foco = self.foco()
         if (foco is None or foco.indice != self.k - 1 or foco.evento.tipo is not TipoEvento.DATOS
                 or not foco.escena.volteados):
             return False
         e = foco.escena
-        return bool(H.bloques_de(e.enviada, e.recibida, e.metodo))
+        return self.guion != HAMMING or bool(H.bloques_de(e.enviada, e.recibida, e.metodo))
 
     def _empezar_pasos(self) -> None:
         self.retenido, self.paso, self._seg_paso = True, 1, 0.0
+        self._duraciones = ()
+        if self.guion == DETECCION:
+            e = self.foco().escena
+            self._duraciones = D.analizar(e.enviada, e.recibida, e.metodo).duraciones
 
     def _soltar_pasos(self) -> None:
         self.retenido, self.paso, self._seg_paso = False, A.PASOS, 0.0
 
+    def duracion_paso(self, paso: int) -> float:
+        """Segundos reales que dura ese paso con la reproducción corriendo."""
+        return self._duraciones[paso - 1] if self._duraciones else A.SEG_PASO
+
+    @property
+    def progreso_paso(self) -> float:
+        """Cuánto va (0 a 1) del paso que se ve: con la reproducción corriendo, lo que lleva; a
+        mano o en pausa, el paso ya completo."""
+        if not (self.retenido and self.reproduciendo):
+            return 1.0
+        return min(self._seg_paso / self.duracion_paso(self.paso), 1.0)
+
     def _correr_pasos(self, segundos: float) -> None:
         self._seg_paso += segundos
-        if self._seg_paso < A.SEG_PASO:
+        if self._seg_paso < self.duracion_paso(self.paso):
+            if self.guion == DETECCION:                 # el progreso dentro del paso se anima
+                self._avisar(PASO)
             return
         self._seg_paso = 0.0
         if self.paso < A.PASOS:

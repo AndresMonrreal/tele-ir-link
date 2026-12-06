@@ -1,15 +1,11 @@
-"""VRC, LRC y CRC paso a paso de la pestaña Detección."""
-
-import random
+"""VRC, LRC y CRC-16: qué detecta cada uno (la lógica de la pestaña Detección)."""
 
 import pytest
 
 from tele_ir_link import deteccion
-from tele_ir_link.tramas import POLINOMIO_CRC16, TipoTrama, armar_trama, leer_trama
-from tele_ir_link.ui import parametros as P
+from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
 from tele_ir_link.ui.casos import invertir
 from tele_ir_link.ui import redundancia as R
-from tele_ir_link.ui.escena import EscenaTrama
 
 
 def _trama(metodo="crc", datos=b"abcdef"):
@@ -31,76 +27,8 @@ def _veredictos(enviada, recibida, metodo="crc", paridad="par"):
     return {v.clave: v for v in R.resumen(enviada, recibida, metodo, paridad)}
 
 
-# ------------------------------------------------------------------ CRC paso a paso
-
-def _producto(cociente, polinomio):
-    """Multiplicación módulo 2, para comprobar la división."""
-    total = 0
-    for k, bit in enumerate(reversed(cociente)):
-        if bit == "1":
-            total ^= int(polinomio, 2) << k
-    return total
-
-
-def test_el_ejemplo_de_clase_2():
-    mensaje, polinomio = R.EJEMPLOS_CLASE[1]
-    assert (mensaje, polinomio) == ("1001", "1011")
-    assert R.texto_polinomio(polinomio) == "x^3 + x + 1"
-    pasos = R.crc_pasos(mensaje, polinomio)
-    assert pasos.residuo == "110" and pasos.enviada == "1001110"
-    assert pasos.emisor.cociente == "1010" and pasos.receptor.residuo == "000"
-    assert deteccion.crc(bytes([0b1001]), 0b1011) == 0b110
-
-
-def test_el_ejemplo_de_clase():
-    pasos = R.crc_pasos(*R.EJEMPLOS_CLASE[0])
-    assert R.EJEMPLOS_CLASE[0] == ("1010", "1101")
-    assert pasos.emisor.cociente == "1101"
-    assert R.texto_polinomio("1101") == "x^3 + x^2 + 1"
-    assert pasos.emisor.dividendo == "1010000"                     # tres ceros: grado 3
-    assert [(p.posicion, p.minuendo, p.resultado) for p in pasos.emisor.pasos] == [
-        (0, "1010", "0111"), (1, "1110", "0011"), (3, "1100", "0001")]
-    assert pasos.residuo == "001" and pasos.enviada == "1010001"
-    assert pasos.receptor.residuo == "000" and not pasos.detecta
-    assert deteccion.crc(bytes([0b1010]), 0b1101) == 0b001
-
-
-@pytest.mark.parametrize("polinomio", R.POLINOMIOS)
-def test_el_residuo_paso_a_paso_es_el_de_deteccion_crc(polinomio):
-    for byte in range(256):
-        pasos = R.crc_pasos(f"{byte:08b}", polinomio)
-        assert int(pasos.residuo, 2) == deteccion.crc(bytes([byte]), int(polinomio, 2))
-        assert pasos.receptor.residuo == "0" * R.grado(polinomio)
-        # dividendo = cociente * polinomio + residuo
-        assert _producto(pasos.emisor.cociente, polinomio) ^ int(pasos.residuo, 2) == \
-            int(pasos.emisor.dividendo, 2)
-
-
-def test_con_crc_16_es_el_mismo_procedimiento():
-    polinomio = format(POLINOMIO_CRC16, "b")
-    azar = random.Random(7)
-    for n in (1, 3, 15, 40):
-        datos = azar.randbytes(n)
-        bits = "".join(f"{b:08b}" for b in datos)
-        assert int(R.crc_pasos(bits, polinomio).residuo, 2) == \
-            deteccion.crc(datos, POLINOMIO_CRC16)
-
-
-def test_el_receptor_ve_el_error_salvo_si_es_multiplo_del_polinomio():
-    visto = R.crc_pasos("01100101", "1101", "11100101")
-    assert visto.cambiados == (0,) and visto.detecta
-    # el error 00001101 es el propio polinomio: la división no lo nota
-    ciego = R.crc_pasos("01100101", "1101", f"{0b01100101 ^ 0b1101:08b}")
-    assert ciego.cambiados and not ciego.detecta
-
-
-def test_byte_por_defecto():
-    enviada = _trama()
-    assert R.byte_por_defecto(enviada, enviada) == 4                      # primer dato
-    assert R.byte_por_defecto(enviada, _danar(enviada, _bit(6, 2))) == 6
-    assert R.byte_por_defecto(enviada, _danar(enviada, _bit(0, 0))) == 4  # solo la bandera
-    assert R.nombres_contenido(enviada) == ["SEQ", "TIPO", "LEN"] + \
-        [f"dato {i}" for i in range(1, 7)]
+def test_nombres_de_los_bytes_que_cubre_el_check():
+    assert R.nombres_contenido(_trama()) == ["SEQ", "TIPO", "LEN"] +         [f"dato {i}" for i in range(1, 7)]
 
 
 # ------------------------------------------------------------------ VRC
@@ -209,90 +137,3 @@ def test_en_uso_crc_compara_con_el_check_que_llego():
     v = _veredictos(enviada, recibida)
     assert v["crc"].detecta and f"{c.llegado:04X}" in v["crc"].porque
     assert v["vrc"].detecta is False and "CHECK" in v["vrc"].porque
-
-
-# ------------------------------------------------------------------ en la ventana
-
-def _escena(datos=b"abcdefghijkl", posiciones=(), metodo="crc", seq=0):
-    enviada = armar_trama(seq, TipoTrama.DATOS, datos, metodo)
-    return EscenaTrama(seq, metodo, enviada, _danar(enviada, *posiciones),
-                       P.MEDIO_SIMULACION, 0.0)
-
-
-@pytest.fixture
-def abrir(app, poner_trama):
-    def _abrir(escena):
-        poner_trama(escena)
-        app.seleccionar("Detección")
-        app.update()
-        return app.deteccion
-
-    return _abrir
-
-
-def _textos(cv):
-    return [cv.itemcget(i, "text") for i in cv.find_all() if cv.type(i) == "text"]
-
-
-def test_dos_bits_en_un_byte_muestran_el_punto_ciego(abrir):
-    pg = abrir(_escena())
-    assert not pg.tablas.find_withtag("ciega") and "2 bits en un byte" in pg.v_ciego.get()
-    assert [v.detecta for v in pg.veredictos] == [None] * 3
-    pg = abrir(_escena(posiciones=(_bit(5, 0),)))
-    assert not pg.tablas.find_withtag("ciega")
-    assert pg.tablas.find_withtag("columna_mala") and pg.pie_tablas.find_withtag("marca_mala")
-    assert [v.detecta for v in pg.veredictos] == [True, True, True]
-    pg = abrir(_escena(posiciones=(_bit(5, 0), _bit(5, 1))))
-    assert pg.tablas.find_withtag("ciega")
-    assert "no se nota" in " ".join(_textos(pg.tablas))
-    assert "Por qué VRC no ve el byte 6" in pg.v_ciego.get()
-    assert [v.detecta for v in pg.veredictos] == [False, True, True]
-
-
-def test_la_paridad_impar_es_solo_de_esta_pestana(app, abrir):
-    pg = abrir(_escena())
-    eventos = list(app.transmision.eventos)
-    par = [pg.tablas.itemcget(r, "fill") for r in pg.tablas.find_withtag("paridad")]
-    antes = _textos(pg.tablas)
-    pg.v_paridad.set("impar")
-    pg._redibujar()
-    assert _textos(pg.tablas) != antes and len(par) == len(
-        pg.tablas.find_withtag("paridad"))
-    assert pg.veredictos[0].nombre == "VRC impar"
-    assert "solo se calcula en esta pestaña" in pg.v_nota_vrc.get()
-    assert app.transmision.eventos == eventos
-    assert app.transmision.resultado.escenario.deteccion == "crc"
-
-
-def test_elegir_byte_y_polinomio(app, abrir):
-    pg = abrir(_escena())
-    pg.combo_byte.current(5)
-    pg._al_elegir_byte()
-    app.update()
-    assert app.barra.marcados == (6,)
-    pg.combo_poli.current(2)
-    pg._al_elegir_polinomio()
-    assert pg.pasos.polinomio == "10011" and len(pg.pasos.residuo) == 4
-    assert app.barra.marcados == (6,)                  # el byte elegido se conserva
-    assert "0x11021" in pg.v_crc16.get()
-    assert not hasattr(pg, "b_clase")                  # sin botones de ejemplos de clase
-
-
-def test_el_byte_por_defecto_es_el_danado(app, abrir):
-    pg = abrir(_escena(posiciones=(_bit(6, 2),)))
-    assert app.barra.marcados == (6,) and "Byte 7" in pg.v_origen.get()
-    assert pg.pasos.mensaje == f"{app.transmision.foco().escena.enviada[6]:08b}"
-
-
-def test_una_trama_larga_desplaza_las_tablas_y_crece_la_pagina(abrir):
-    pg = abrir(_escena())
-    assert not pg.vsb_tablas.winfo_manager()
-    assert pg._alto > 900 and pg.vsb.winfo_manager()
-    pg = abrir(_escena(bytes(100), posiciones=(_bit(80, 0),), seq=1))
-    assert pg.vsb_tablas.winfo_manager() and pg.tablas.yview()[0] > 0
-
-
-def test_sin_tramas(app, abrir, poner_trama):
-    pg = abrir(_escena())
-    poner_trama(None)
-    assert not pg.tabla.find_all() and not pg.division.find_all()

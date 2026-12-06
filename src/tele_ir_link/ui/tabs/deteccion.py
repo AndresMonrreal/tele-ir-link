@@ -1,436 +1,614 @@
-"""Pestaña "Detección": VRC, LRC y CRC sobre la trama en foco, y qué ve cada uno.
+"""Pestaña "Detección": VRC, LRC y CRC-16 sobre la trama en foco, animados en 7 pasos.
 
-Solo dibuja. Paridades, BCC, divisiones y veredictos salen de ui/redundancia.py.
+Solo dibuja. Los pasos, los sellos y la división del CRC salen de ui/deteccion_anim.py; el reloj
+compartido (que espera en el evento mientras corren los 7 pasos) es el de ui/transmision.py.
+Son 4 carriles en acordeón: en cada paso se despliega uno solo.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+from collections.abc import Callable
 
+from tele_ir_link.ui import deteccion_anim as D
+from tele_ir_link.ui import errores, theme, tira
+from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui import redundancia as R
-from tele_ir_link.ui import theme
-from tele_ir_link.ui.tabs.base import barra
-from tele_ir_link.ui.tabs.comun_trama import PaginaTrama, de_la_trama, la_trama
+from tele_ir_link.ui.tabs.comun_trama import PaginaTrama, la_trama
 from tele_ir_link.ui.transmision import Transmision
 
-ALTO_PAGINA = 1300            # se ajusta al contenido cada vez que se dibuja
 ANCHO = 1093
-ALTO_RENGLON = 20
-MAX_RENGLONES = 16            # más bytes: las tablas tienen su propio desplazamiento
-CELDA = 22
-# columnas de las dos tablas (x)
-VRC_BITS = 108                # empiezan los 8 bits
-VRC_P = VRC_BITS + 8 * CELDA + 8
-VRC_UNOS = VRC_P + CELDA + 24
-VRC_ESTADO = VRC_UNOS + 22
-LRC_X = 655
-LRC_BITS = LRC_X + 108
-LRC_HEX = LRC_BITS + 8 * CELDA + 14
-# división
-DIGITO = 13
-PASO_Y = 17
-X_RECEPTOR = 560
+ALTO_CAB = 58                 # un carril cerrado
+ALTO_CUERPO_MIN = 230         # lo que mide, como mínimo, el espacio de abajo
+ALTO_CRC = 290
+ALTO_CV = 4 * ALTO_CAB + 400
+ALTO_PAGINA = 860
+ALTO_REN = 20
+MAX_REN = 15                  # bytes que se dibujan completos; con más, los dañados y el resto
+CEL = 22                      # celda de las tablas
+X_NOMBRE, X_BITS = 14, 150
+X_P = X_BITS + 8 * CEL + 12
+X_ESTADO = X_P + CEL + 16
+# el CHECK en el encabezado de cada carril
+CHK_ALTO, CHK_PASO = 20, 17
+X_CHECK = 196
+X_SELLO = 520
+# la cinta del CRC
+CW = 12
+N_COL = 88
+ALTO_CINTA = 22
+LIMITE_DANADOS = 5            # renglones dañados que se dibujan cuando la trama es muy larga
+
+
+def _frac_filas(paso: int, prog: float) -> float:
+    """Cuánto de los renglones ya está calculado (paso 1: los primeros 70 % del paso, y el BCC
+    en el resto) o revisado (paso 4)."""
+    return min(prog / 0.7, 1.0) if paso == 1 else prog
+
+
+def _columnas_bcc(prog: float) -> int:
+    """Cuántas columnas del BCC ya calculó A en el paso 1."""
+    return max(int((prog - 0.7) / 0.3 * 8 + 1e-9), 0)
+
+
+def renglones_visibles(n: int, danados: set[int]) -> list[int | None]:
+    """Qué bytes se dibujan: todos, o (si son muchos) los primeros, los dañados y el último.
+    Un ``None`` es un hueco de bytes que no se dibujan."""
+    if n <= MAX_REN:
+        return list(range(n))
+    quedan = sorted(set(range(4)) | set(sorted(danados)[:LIMITE_DANADOS]) | {n - 1})
+    salida: list[int | None] = []
+    for i in quedan:
+        if salida and i > (ultimo := next(x for x in reversed(salida) if x is not None)) + 1:
+            salida.append(None)
+        salida.append(i)
+    return salida
 
 
 class PestanaDeteccion(PaginaTrama):
     nombre_pestana = "Detección"
 
-    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes,
-                 transmision: Transmision) -> None:
+    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes, transmision: Transmision,
+                 usar_metodo: Callable[[str], None]) -> None:
         super().__init__(master, fuentes, transmision, ALTO_PAGINA)
-        self.byte_crc: int | None = None      # None: el primer byte dañado
-        self._opciones: list[int] = []
+        self.analisis: D.Analisis | None = None
+        self._pintado: object = None             # lo que está en el lienzo
         w = self.cuerpo
 
-        # --- VRC y LRC
-        cab = tk.Frame(w, bg=theme.PAPEL)
-        cab.pack(fill="x", pady=(6, 0))
-        self._seccion(cab, "VRC y LRC").pack(side="left")
-        tk.Label(cab, text="Paridad del VRC", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL).pack(side="left", padx=(24, 6))
-        self.v_paridad = tk.StringVar(value="par")
-        for paridad in R.PARIDADES:
-            tk.Radiobutton(cab, text=paridad.capitalize(), value=paridad,
-                           variable=self.v_paridad, command=self._redibujar, font=self.f.cuerpo,
-                           fg=theme.TINTA, bg=theme.PAPEL, activebackground=theme.PAPEL,
-                           selectcolor=theme.PAPEL, cursor="hand2").pack(side="left")
-        self.v_nota_vrc = self._texto(w, theme.TINTA2, self.f.etiqueta)
-        self.cab_tablas = self._lienzo(w, ANCHO, 44)
-        marco = tk.Frame(w, bg=theme.PAPEL)
-        marco.pack(anchor="w")
-        self.tablas = tk.Canvas(marco, width=ANCHO, height=ALTO_RENGLON, bg=theme.PAPEL,
-                                highlightthickness=0)
-        self.tablas.pack(side="left")
-        self.vsb_tablas = barra(marco, "vertical", self.tablas.yview)
-        self.tablas.configure(yscrollcommand=self.vsb_tablas.set)
-        self.zona_con_scroll(self.tablas, self.vsb_tablas, 3 * ALTO_RENGLON,
-                             sigue_la_pagina=True)
-        self.pie_tablas = self._lienzo(w, ANCHO, 74)
-        self.v_ciego = self._texto(w, theme.TINTA, self.f.cuerpo)
-
-        # --- CRC paso a paso
-        self._seccion(w, "CRC paso a paso").pack(fill="x", pady=(22, 6))
+        # --- pasos y paridad
         fila = tk.Frame(w, bg=theme.PAPEL)
-        fila.pack(fill="x")
-        self._rotulo(fila, "Mensaje").pack(side="left", padx=(0, 8))
-        self.v_byte = tk.StringVar()
-        self.combo_byte = ttk.Combobox(fila, textvariable=self.v_byte, state="readonly",
-                                       font=self.f.cuerpo, width=36)
-        self.combo_byte.pack(side="left")
-        self.combo_byte.bind("<<ComboboxSelected>>", self._al_elegir_byte)
-        self._rotulo(fila, "Polinomio").pack(side="left", padx=(18, 8))
-        self.v_poli = tk.StringVar()
-        self.combo_poli = ttk.Combobox(
-            fila, textvariable=self.v_poli, state="readonly", font=self.f.cuerpo, width=22,
-            values=[self._rotulo_polinomio(p) for p in R.POLINOMIOS])
-        self.combo_poli.current(0)
-        self.combo_poli.pack(side="left")
-        self.combo_poli.bind("<<ComboboxSelected>>", self._al_elegir_polinomio)
-        self.rueda_a_la_pagina(self.combo_byte)
-        self.rueda_a_la_pagina(self.combo_poli)
-        self.v_origen = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(8, 4))
-        self.division = self._lienzo(w, ANCHO, 200)
-        self.v_crc16 = self._texto(w, theme.TINTA2, self.f.cuerpo, pady=(8, 0))
+        fila.pack(fill="x", pady=(8, 0))
+        self.b_paso_ant = self._boton(fila, "◀", lambda: self._ir_paso(self.tr.paso - 1))
+        self.b_paso_ant.pack(side="left")
+        self.v_paso = tk.StringVar()
+        tk.Label(fila, textvariable=self.v_paso, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL, width=11).pack(side="left", padx=4)
+        self.b_paso_sig = self._boton(fila, "▶", lambda: self._ir_paso(self.tr.paso + 1))
+        self.b_paso_sig.pack(side="left", padx=(0, 14))
+        self.chips: list[tk.Label] = []
+        for n, nombre in enumerate(D.NOMBRES, 1):
+            chip = tk.Label(fila, text=f"{n} {nombre}", font=self.f.etiqueta, padx=8, pady=3,
+                            cursor="hand2")
+            chip.bind("<Button-1>", lambda _e, n=n: self._ir_paso(n))
+            chip.pack(side="left", padx=(0, 4))
+            self.chips.append(chip)
+        self.v_paridad = tk.StringVar(value="par")
+        for paridad in reversed(R.PARIDADES):
+            tk.Radiobutton(fila, text=paridad.capitalize(), value=paridad,
+                           variable=self.v_paridad, command=self._cambio_paridad,
+                           font=self.f.cuerpo, fg=theme.TINTA, bg=theme.PAPEL,
+                           activebackground=theme.PAPEL, selectcolor=theme.PAPEL,
+                           cursor="hand2").pack(side="right")
+        tk.Label(fila, text="Paridad del VRC", font=self.f.etiqueta, fg=theme.TINTA2,
+                 bg=theme.PAPEL).pack(side="right", padx=(0, 6))
 
-        # --- resumen
-        self._seccion(w, "Resumen: qué detectó cada método con esta trama").pack(
-            fill="x", pady=(22, 6))
-        self.tabla = self._lienzo(w, ANCHO, 170)
+        # --- una línea de texto por paso y otra fija
+        self.v_linea = tk.StringVar()
+        tk.Label(w, textvariable=self.v_linea, font=self.f.cuerpo, fg=theme.TINTA,
+                 bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO).pack(
+            fill="x", pady=(10, 0))
+        self.v_fija = tk.StringVar()
+        tk.Label(w, textvariable=self.v_fija, font=self.f.etiqueta, fg=theme.TINTA2,
+                 bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO).pack(
+            fill="x", pady=(2, 0))
+
+        self.cv = tk.Canvas(w, width=ANCHO, height=ALTO_CV, bg=theme.PAPEL,
+                            highlightthickness=0)
+        self.cv.pack(anchor="w", pady=(8, 0))
+        self.botones = {c: self._boton(self.cv, "Usar este método",
+                                       lambda c=c: usar_metodo(c)) for c in D.CARRILES}
+        for c in D.CARRILES:                           # tocar un encabezado va a su paso
+            self.cv.tag_bind(f"cab_{c}", "<Button-1>",
+                             lambda _e, c=c: self._ir_paso(D.PASO_DEL_CARRIL.get(c, 4)))
 
     # ------------------------------------------------------------------ piezas
-    def _seccion(self, master: tk.Misc, texto: str) -> tk.Label:
-        return tk.Label(master, text=texto, font=self.f.titulo, fg=theme.TINTA, bg=theme.PAPEL,
-                        anchor="w")
+    def _boton(self, master: tk.Misc, texto: str, comando: Callable[[], None]) -> tk.Button:
+        return tk.Button(master, text=texto, command=comando, font=self.f.etiqueta_medio,
+                         bg=theme.PANEL, fg=theme.TINTA, activebackground=theme.REGLA_SUAVE,
+                         relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+                         disabledforeground=theme.REGLA)
 
-    def _rotulo(self, master: tk.Misc, texto: str) -> tk.Label:
-        return tk.Label(master, text=texto, font=self.f.etiqueta, fg=theme.TINTA2,
-                        bg=theme.PAPEL)
+    def _escribir(self, x: float, y: float, texto: str, **kw) -> int:
+        texto = self.escena.por_roles(texto)
+        kw.setdefault("anchor", "w")
+        kw.setdefault("fill", theme.TINTA)
+        kw.setdefault("font", self.f.cuerpo)
+        return self.cv.create_text(x, y, text=texto, **kw)
 
-    def _texto(self, master: tk.Misc, color: str, fuente, pady=(2, 0)) -> tk.StringVar:
-        var = tk.StringVar()
-        tk.Label(master, textvariable=var, font=fuente, fg=color, bg=theme.PAPEL,
-                 justify="left", anchor="w", wraplength=ANCHO).pack(fill="x", pady=pady)
-        return var
-
-    def _lienzo(self, master: tk.Misc, ancho: int, alto: int) -> tk.Canvas:
-        cv = tk.Canvas(master, width=ancho, height=alto, bg=theme.PAPEL, highlightthickness=0)
-        cv.pack(anchor="w", pady=(4, 0))
-        return cv
+    def _celda(self, x: float, y: float, ancho: float, alto: float, texto: str = "",
+               fondo: str = theme.PANEL, borde: str = theme.REGLA, color: str = theme.TINTA,
+               punteada: bool = False, tags: tuple = ()) -> None:
+        self.cv.create_rectangle(x, y, x + ancho - 2, y + alto - 2, fill=fondo, outline=borde,
+                                 dash=(3, 3) if punteada else (), tags=tags)
+        if texto:
+            self.cv.create_text(x + ancho / 2 - 1, y + alto / 2 - 1, text=texto, fill=color,
+                                font=self.f.dato)
 
     @staticmethod
-    def _rotulo_polinomio(p: str) -> str:
-        return f"{p} = {R.texto_polinomio(p)}"
+    def _habilitar(boton: tk.Button, si: bool) -> None:
+        boton.configure(state="normal" if si else "disabled", cursor="hand2" if si else "arrow")
 
     # ------------------------------------------------------------------ controles
-    @property
-    def polinomio(self) -> str:
-        return R.POLINOMIOS[self.combo_poli.current()]
+    def _limite(self) -> int:
+        """Antes del primer evento la trama todavía no llega a B: solo los 3 primeros pasos."""
+        return 3 if self.tr.k == 0 else D.PASOS
 
-    def _al_elegir_byte(self, _e: object = None) -> None:
-        self.combo_byte.selection_clear()
-        self.byte_crc = self._opciones[self.combo_byte.current()]
-        self._redibujar()
+    def _paso(self) -> int:
+        return min(self.tr.paso, self._limite())
 
-    def _al_elegir_polinomio(self, _e: object = None) -> None:
-        self.combo_poli.selection_clear()
-        self._redibujar()
+    def _ir_paso(self, n: int) -> None:
+        self.tr.poner_paso(min(n, self._limite()))
 
-    def _redibujar(self) -> None:
+    def _cambio_paridad(self) -> None:
         if self.escena is not None and self.escena.recibida is not None:
             self.dibujar(False)
 
     # ------------------------------------------------------------------ dibujo
     def vaciar(self) -> None:
-        for var in (self.v_nota_vrc, self.v_ciego, self.v_origen, self.v_crc16, self.v_byte):
+        for var in (self.v_paso, self.v_linea, self.v_fija):
             var.set("")
-        for cv in (self.cab_tablas, self.tablas, self.pie_tablas, self.division, self.tabla):
-            cv.delete("all")
+        self.cv.delete("all")
+        self.analisis, self._pintado = None, None
+
+    def al_avanzar(self) -> None:
+        """Cambió el paso (o el progreso dentro de él) en la misma trama: redibuja si hace falta."""
+        if self.analisis is not None and self._pintado != self._clave_pintada():
+            self._pintar()
+
+    def _avance(self) -> tuple[float, int, float]:
+        """(segundos dentro del paso, XOR hechos, caída del residuo): lo que cambia durante la
+        animación de un paso."""
+        paso = self._paso()
+        prog = self.tr.progreso_paso if paso == self.tr.paso else 1.0
+        if paso in (2, 6) and self.analisis is not None:
+            div = self.analisis.crc_a if paso == 2 else self.analisis.crc_b
+            seg = prog * D.duracion_division(div.n)
+            return prog, D.xors_hechos(div.n, seg), D.caida(div.n, seg)
+        return prog, 0, 0.0
+
+    def _clave_pintada(self) -> object:
+        prog, hechos, caida = self._avance()
+        paso = self._paso()
+        fino = (hechos, int(caida * 10)) if paso in (2, 6) else int(prog * 30)
+        return (paso, fino, self.tr.generacion, self.v_paridad.get(),
+                None if self.foco is None else self.foco.indice)
 
     def dibujar(self, nuevo: bool) -> None:
         e = self.escena
-        if nuevo:
-            self.byte_crc = None
         self.v_titulo.set(f"Detección en {la_trama(e)}")
         n = len(e.volteados)
         bits = "ningún bit dañado" if n == 0 else \
-            f"{n} bit{'s' if n != 1 else ''} distinto{'s' if n != 1 else ''} de lo enviado"
+            f"{n} bit{'s' if n != 1 else ''} dañado{'s' if n != 1 else ''}"
         quien = "" if e.destino == "B" else ". Es una respuesta de B: aquí quien revisa es A"
         self.v_sub.set(bits[0].upper() + bits[1:] + quien)
-        self._dibujar_tablas(nuevo)
-        self._dibujar_crc()
-        self._dibujar_resumen()
+        tam = errores.tam_check(e.enviada, e.metodo)
+        self.marcados = tuple(range(len(e.enviada) - tam, len(e.enviada)))   # el CHECK en uso
+        self.marcados_bits = ()
+        self.analisis = D.analizar(e.enviada, e.recibida, e.metodo, self.v_paridad.get())
+        nombre = P.NOMBRES_DETECCION[e.metodo]
+        extra = " La simulación usa paridad par: la impar solo se calcula en esta pestaña." \
+            if self.v_paridad.get() == "impar" and e.metodo == "vrc" else ""
+        self.v_fija.set(e.por_roles(
+            f"El método en uso es {nombre}: su CHECK es el que viaja en la trama; los CHECK "
+            f"punteados no viajan y aquí se supone que A los calculó y llegaron intactos.{extra}"))
+        self._pintar()
         self.ajustar_alto()
         self.al_marcar()
 
-    def _celda(self, cv: tk.Canvas, x: float, y: float, bit: str | int, malo: bool,
-               tags: tuple = ()) -> None:
-        cv.create_rectangle(x, y + 1, x + CELDA - 2, y + ALTO_RENGLON - 1,
-                            fill=theme.ERROR if malo else theme.PANEL,
-                            outline=theme.ERROR if malo else theme.REGLA, tags=tags)
-        cv.create_text(x + CELDA / 2 - 1, y + ALTO_RENGLON / 2, text=str(bit),
-                       fill=theme.PAPEL if malo else theme.TINTA, font=self.f.dato)
-
-    def _etiqueta(self, cv: tk.Canvas, x: float, y: float, texto: str, **kw) -> int:
-        texto = self.escena.por_roles(texto)
-        kw.setdefault("anchor", "w")
-        kw.setdefault("fill", theme.TINTA2)
-        kw.setdefault("font", self.f.etiqueta)
-        return cv.create_text(x, y, text=texto, **kw)
-
-    def _dibujar_tablas(self, nuevo: bool) -> None:
-        e, paridad = self.escena, self.v_paridad.get()
-        filas = R.filas_vrc(e.enviada, e.recibida, e.metodo, paridad)
-        lrc = R.tabla_lrc(e.enviada, e.recibida, e.metodo)
-        if R.vrc_en_uso(e.metodo, paridad):
-            nota = ("VRC par es el método de la simulación: los bits P son los que llegaron en "
-                    "el CHECK.")
-        else:
-            nota = "A agrega los bits P (VRC) y el BCC (LRC) sobre lo que envía"
-            nota += "; la redundancia del método en uso es la que llegó en el CHECK." \
-                if e.metodo == "lrc" else "; aquí se supone que llegan intactos."
-            if paridad == "impar":
-                nota += " La simulación usa paridad par: la impar solo se calcula en esta pestaña."
-        self.v_nota_vrc.set(e.por_roles(nota) + " En rojo, los bits que cambiaron en el camino.")
-
-        c = self.cab_tablas
-        c.delete("all")
-        for x, texto in ((0, f"VRC {paridad}: un bit P por byte"),
-                         (LRC_X, "LRC: paridad par por columna")):
-            self._etiqueta(c, x, 9, texto, fill=theme.TINTA, font=self.f.cuerpo_medio)
-        for x0 in (VRC_BITS, LRC_BITS):
-            for k, nombre in enumerate(R.COLUMNAS):
-                self._etiqueta(c, x0 + k * CELDA + CELDA / 2 - 1, 34, nombre, anchor="center")
-        for x, texto in ((0, "Byte"), (VRC_UNOS - 22, "Unos"), (VRC_ESTADO, "¿Cuadra?"),
-                         (LRC_X, "Byte"), (LRC_HEX, "Hex")):
-            self._etiqueta(c, x, 34, texto)
-        self._etiqueta(c, VRC_P + CELDA / 2 - 1, 34, "P", anchor="center", fill=theme.TINTA,
-                       font=self.f.etiqueta_medio)
-
-        t = self.tablas
-        t.delete("all")
-        malas_lrc = lrc.columnas_malas
-        total = len(filas) * ALTO_RENGLON
-        for k in malas_lrc:                       # la columna que no cuadra, de arriba abajo
-            x = LRC_BITS + k * CELDA
-            t.create_rectangle(x - 1, 0, x + CELDA - 1, total, fill=theme.ERROR_SUAVE,
-                               outline="", tags=("columna_mala",))
-        for i, (f, g) in enumerate(zip(filas, lrc.filas)):
-            y = i * ALTO_RENGLON
-            medio = y + ALTO_RENGLON / 2
-            if f.no_se_nota:
-                t.create_rectangle(0, y, VRC_ESTADO + 215, y + ALTO_RENGLON,
-                                   fill=theme.RESALTADOR, outline="", tags=("ciega",))
-            self._etiqueta(t, 0, medio, f"{f.numero} · {f.nombre}", fill=theme.TINTA)
-            for k in range(8):
-                self._celda(t, VRC_BITS + k * CELDA, y, f.bits[k], k in f.cambiados)
-                self._celda(t, LRC_BITS + k * CELDA, y, g.bits[k], k in g.cambiados)
-            self._celda(t, VRC_P, y, f.paridad_recibida,
-                        f.paridad_recibida != f.paridad_enviada, ("paridad",))
-            self._etiqueta(t, VRC_UNOS, medio, str(f.unos_recibidos), anchor="e",
-                           fill=theme.TINTA, font=self.f.dato)
-            if f.no_se_nota:
-                estado, color = f"Sí: {f.n_cambiados} cambiados, no se nota", theme.ERROR
-            elif not f.cuadra:
-                estado, color = "No: error detectado", theme.ERROR
+    def _pintar(self) -> None:
+        an = self.analisis
+        paso = self._paso()
+        self._pintado = self._clave_pintada()
+        prog, hechos, caida = self._avance()
+        n_danados = len(self.escena.volteados)
+        self.v_paso.set(f"Paso {paso}/{D.PASOS}")
+        self.v_linea.set(self.escena.por_roles(D.texto_paso(an, paso, n_danados)))
+        for n, chip in enumerate(self.chips, 1):
+            activo = n == paso
+            chip.configure(bg=theme.TINTA if activo else theme.PANEL,
+                           fg=theme.PAPEL if activo else (theme.TINTA2 if n <= self._limite()
+                                                          else theme.REGLA))
+        self._habilitar(self.b_paso_ant, paso > 1)
+        self._habilitar(self.b_paso_sig, paso < self._limite())
+        cv = self.cv
+        cv.delete("all")
+        abierto = D.CARRIL_DEL_PASO.get(paso)
+        alto = 4 * ALTO_CAB + self._alto_cuerpo(abierto)
+        if int(cv.cget("height")) != alto:
+            cv.configure(height=alto)
+            self.ajustar_alto()
+        y = 0
+        for clave in D.CARRILES:
+            self._cabecera(clave, y, paso, prog, caida, clave == abierto)
+            y += ALTO_CAB
+            if clave == abierto:
+                {"vrc": self._cuerpo_vrc, "lrc": self._cuerpo_lrc,
+                 "crc": self._cuerpo_crc}[clave](y, paso, prog, hechos, caida)
+                y += self._alto_cuerpo(clave)
+        if abierto is None:
+            if paso == 3:
+                self._viaje(y, prog)
             else:
-                estado, color = "Sí", theme.ACK
-            self._etiqueta(t, VRC_ESTADO, medio, estado, fill=color,
-                           font=self.f.etiqueta_medio if color == theme.ERROR
-                           else self.f.etiqueta)
-            self._etiqueta(t, LRC_X, medio, f"{g.numero} · {g.nombre}", fill=theme.TINTA)
-            self._etiqueta(t, LRC_HEX, medio, f"{int(g.bits, 2):02X}", fill=theme.TINTA,
-                           font=self.f.dato)
-        for k in malas_lrc:
-            self._marco_columna(t, k, 1, total - 1)
-        visibles = min(len(filas), MAX_RENGLONES)
-        t.configure(height=visibles * ALTO_RENGLON, scrollregion=(0, 0, ANCHO, total))
-        if len(filas) > MAX_RENGLONES:
-            self.vsb_tablas.pack(side="left", fill="y")
-            if nuevo:
-                primero = next((i for i, f in enumerate(filas) if f.n_cambiados), 0)
-                t.yview_moveto(max(primero - 2, 0) / len(filas))
-        else:
-            self.vsb_tablas.pack_forget()
-            t.yview_moveto(0)
+                self._veredicto(y)
 
-        p = self.pie_tablas
-        p.delete("all")
-        p.create_line(0, 2, VRC_ESTADO + 215, 2, fill=theme.TINTA)
-        p.create_line(LRC_X, 2, LRC_HEX + 40, 2, fill=theme.TINTA)
-        malos = [str(f.numero) for f in filas if not f.cuadra]
-        if not malos:
-            conclusion = "todos los bytes cuadran."
-        elif len(malos) == 1:
-            conclusion = f"no cuadra el byte {malos[0]}."
+    def _alto_cuerpo(self, clave: str | None) -> int:
+        """Lo que mide el carril desplegado (o el espacio de abajo, si no hay ninguno)."""
+        if clave is None:
+            return ALTO_CUERPO_MIN
+        if clave == "crc":
+            return ALTO_CRC
+        n = len(self._renglones(clave))
+        return 36 + n * ALTO_REN + (30 if clave == "vrc" else 3 * ALTO_REN + 24)
+
+    # ------------------------------------------------------------------ un carril cerrado
+    def _bits_check(self, clave: str, paso: int, prog: float,
+                    caida: float) -> list[tuple[int | None, bool]] | None:
+        """El CHECK del carril: (bit o None si todavía no se calcula, llegó cambiado)."""
+        an = self.analisis
+        if clave == "ninguno":
+            return None
+        if clave == "vrc":
+            valores = [(f.paridad_enviada if paso < 3 else f.paridad_recibida,
+                        paso >= 3 and f.paridad_enviada != f.paridad_recibida) for f in an.filas]
+            listos = len(valores) if paso > 1 else int(_frac_filas(1, prog) * len(valores))
+        elif clave == "lrc":
+            llegado = an.lrc.bcc_enviado if paso < 3 else an.lrc.bcc_llegado
+            valores = [(llegado >> (7 - k) & 1,
+                        paso >= 3 and (an.lrc.bcc_enviado ^ an.lrc.bcc_llegado) >> (7 - k) & 1
+                        == 1) for k in range(8)]
+            listos = 8 if paso > 1 else _columnas_bcc(prog)
         else:
-            conclusion = f"no cuadran los bytes {R.lista(malos)}."
-        self._etiqueta(p, 0, 18, "VRC: " + conclusion, fill=theme.ERROR if malos else theme.ACK,
-                       font=self.f.cuerpo_medio, width=VRC_ESTADO + 215)
-        renglones = (("BCC que llegó", lrc.bcc_llegado), ("BCC que calcula B", lrc.bcc_calculado))
-        for i, (nombre, valor) in enumerate(renglones):
-            y = 8 + i * ALTO_RENGLON
-            self._etiqueta(p, LRC_X, y + ALTO_RENGLON / 2, nombre, fill=theme.TINTA,
+            llegado = an.crc_a.residuo if paso < 3 else an.check_crc
+            valores = [(llegado >> (15 - k) & 1,
+                        paso >= 3 and (an.crc_a.residuo ^ an.check_crc) >> (15 - k) & 1 == 1)
+                       for k in range(16)]
+            listos = 16 if paso >= 3 or (paso == 2 and caida >= 1) else 0
+        return [(v if i < listos else None, malo) for i, (v, malo) in enumerate(valores)]
+
+    def _cabecera(self, clave: str, y: float, paso: int, prog: float, caida: float,
+                  abierto: bool) -> None:
+        an, cv = self.analisis, self.cv
+        en_uso = an.en_uso(clave)
+        tag = f"cab_{clave}"
+        cv.create_rectangle(0, y, ANCHO, y + ALTO_CAB - 6, fill=theme.PAPEL if abierto
+                            else theme.PANEL, outline=theme.TINTA if abierto else theme.REGLA,
+                            width=2 if abierto else 1,
+                            tags=(tag, f"carril_{clave}") + (("abierto",) if abierto else ()))
+        nombre = D.NOMBRE_CARRIL[clave]
+        if clave == "vrc" and self.v_paridad.get() == "impar":
+            nombre = "VRC impar"
+        self._escribir(X_NOMBRE, y + 17, ("▾ " if abierto else "▸ ") + nombre, font=self.f.titulo,
+                       tags=(tag,))
+        if en_uso:
+            self._escribir(X_NOMBRE + 18, y + 38, "en uso", font=self.f.etiqueta_medio,
+                           fill=theme.DATOS, tags=(tag, f"en_uso_{clave}"))
+        if clave == "ninguno":
+            self._escribir(X_CHECK, y + 17, "no agrega CHECK", fill=theme.TINTA2,
+                           font=self.f.etiqueta, tags=(tag,))
+        else:
+            self._escribir(X_CHECK - 62, y + 17, "CHECK", fill=theme.TINTA2,
+                           font=self.f.etiqueta, tags=(tag,))
+            bits = self._bits_check(clave, paso, prog, caida)
+            if clave == "vrc" and len(bits) > 16:
+                self._escribir(X_CHECK, y + 17, f"{len(bits)} bits P", fill=theme.TINTA2,
+                               font=self.f.etiqueta, tags=(tag,))
+            else:
+                for i, (valor, malo) in enumerate(bits):
+                    self._celda(X_CHECK + i * CHK_PASO, y + 8, CHK_PASO, CHK_ALTO,
+                                "" if valor is None else str(valor),
+                                fondo=theme.ERROR if malo else theme.DATOS_SUAVE
+                                if valor is not None and en_uso else theme.PAPEL,
+                                borde=theme.ERROR if malo else theme.TINTA2,
+                                color=theme.PAPEL if malo else theme.TINTA if en_uso
+                                else theme.TINTA2,
+                                punteada=not en_uso, tags=(tag, f"check_{clave}"))
+            if not en_uso:
+                self._escribir(X_CHECK, y + 38, "no viaja: A lo calcularía", fill=theme.TINTA2,
+                               font=self.f.etiqueta, tags=(tag,))
+        visible = paso > D.PASO_DEL_CARRIL.get(clave, 4) or (
+            paso == D.PASO_DEL_CARRIL.get(clave, 4) and prog >= 1.0)
+        if visible:
+            sello = an.sellos[clave]
+            fondo, color = {D.DETECTADO: (theme.ACK, theme.PAPEL), D.SIN_VERSE:
+                            (theme.ERROR, theme.PAPEL), D.SIN_DANO: (theme.PAPEL, theme.TINTA2)
+                            }[sello.texto]
+            cv.create_rectangle(X_SELLO, y + 8, X_SELLO + 138, y + 30, fill=fondo,
+                                outline=theme.TINTA2 if sello.detecta is None else fondo,
+                                tags=(tag, f"sello_{clave}"))
+            cv.create_text(X_SELLO + 69, y + 19, text=sello.texto, fill=color,
+                           font=self.f.etiqueta_medio, tags=(tag,))
+            self._escribir(X_SELLO, y + 42, sello.linea, font=self.f.etiqueta,
+                           fill=theme.TINTA2, tags=(tag, f"linea_{clave}"))
+        if not en_uso:
+            cv.create_window(ANCHO - 10, y + (ALTO_CAB - 6) / 2, window=self.botones[clave],
+                             anchor="e")
+
+    # ------------------------------------------------------------------ VRC
+    def _renglones(self, clave: str) -> list[int | None]:
+        """Los bytes que se dibujan en la tabla del carril ``clave`` (VRC o LRC)."""
+        an = self.analisis
+        if clave == "vrc":
+            malos = {i for i, f in enumerate(an.filas) if f.n_cambiados or not f.cuadra}
+        else:
+            malos = {i for i, f in enumerate(an.lrc.filas) if f.cambiados}
+        return renglones_visibles(len(an.filas), malos)
+
+    def _encabezado_tabla(self, y: float, con_p: bool) -> None:
+        for k, nombre in enumerate(R.COLUMNAS):
+            self._escribir(X_BITS + k * CEL + CEL / 2 - 1, y + 10, nombre, anchor="center",
+                           fill=theme.TINTA2, font=self.f.etiqueta)
+        self._escribir(X_NOMBRE, y + 10, "Byte", fill=theme.TINTA2, font=self.f.etiqueta)
+        if con_p:
+            self._escribir(X_P + CEL / 2 - 1, y + 10, "P", anchor="center", fill=theme.TINTA,
                            font=self.f.etiqueta_medio)
+
+    def _hueco(self, y: float, cuantos: int) -> None:
+        self._escribir(X_NOMBRE, y + ALTO_REN / 2, f"· · ·  {cuantos} byte"
+                       f"{'s' if cuantos != 1 else ''} más", fill=theme.TINTA2,
+                       font=self.f.etiqueta, tags=("hueco",))
+
+    def _cuerpo_vrc(self, y0: float, paso: int, prog: float, _h: int, _c: float) -> None:
+        an = self.analisis
+        filas = an.filas
+        renglones = self._renglones("vrc")
+        self._encabezado_tabla(y0 + 4, True)
+        y = y0 + 26
+        # cuántos renglones (de los que se dibujan) ya están calculados o revisados
+        reales = [i for i in renglones if i is not None]
+        frac = _frac_filas(paso, prog)
+        hechos = len(reales) if frac >= 1 else int(frac * len(reales) + (0 if paso == 1 else .999))
+        vistos = 0
+        for pos, i in enumerate(renglones):
+            if i is None:
+                sig = renglones[pos + 1]
+                self._hueco(y, sig - renglones[pos - 1] - 1)
+                y += ALTO_REN
+                continue
+            f = filas[i]
+            listo = vistos < hechos
+            vistos += 1
+            env_bits = format(an.env[i], "08b")
+            bits = env_bits if paso == 1 else f.bits
+            cambiados = () if paso == 1 else f.cambiados
+            if paso == 4 and listo:
+                bien = f.cuadra
+                cv_fondo = theme.ACK_SUAVE if bien else theme.ERROR_SUAVE
+                self.cv.create_rectangle(0, y, X_ESTADO + 190, y + ALTO_REN, fill=cv_fondo,
+                                         outline="", tags=("fila", "fila_ok" if bien
+                                                           else "fila_mal"))
+            self._escribir(X_NOMBRE, y + ALTO_REN / 2, f"{f.numero} · {f.nombre}",
+                           font=self.f.etiqueta)
             for k in range(8):
-                malo = i == 0 and (lrc.bcc_llegado ^ lrc.bcc_enviado) >> (7 - k) & 1
-                self._celda(p, LRC_BITS + k * CELDA, y, valor >> (7 - k) & 1, bool(malo),
-                            ("bcc",))
-            self._etiqueta(p, LRC_HEX, y + ALTO_RENGLON / 2, f"{valor:02X}", fill=theme.TINTA,
-                           font=self.f.dato)
-        y = 8 + 2 * ALTO_RENGLON + ALTO_RENGLON / 2
-        self._etiqueta(p, LRC_X, y, "¿Columna cuadra?")
+                malo = k in cambiados
+                self._celda(X_BITS + k * CEL, y, CEL, ALTO_REN, bits[k],
+                            fondo=theme.ERROR if malo else theme.PANEL,
+                            borde=theme.ERROR if malo else theme.REGLA,
+                            color=theme.PAPEL if malo else theme.TINTA)
+            if paso == 1:
+                self._celda(X_P, y, CEL, ALTO_REN, str(f.paridad_enviada) if listo else "",
+                            fondo=theme.DATOS_SUAVE if listo else theme.PAPEL,
+                            borde=theme.TINTA2, punteada=not an.en_uso("vrc"), tags=("p",))
+            else:
+                malo = f.paridad_recibida != f.paridad_enviada
+                self._celda(X_P, y, CEL, ALTO_REN, str(f.paridad_recibida),
+                            fondo=theme.ERROR if malo else theme.DATOS_SUAVE,
+                            borde=theme.ERROR if malo else theme.TINTA2,
+                            color=theme.PAPEL if malo else theme.TINTA,
+                            punteada=not an.en_uso("vrc"), tags=("p",))
+            if paso == 4 and listo:
+                par = "impar" if f.impar else "par"
+                texto = (f"✓ {f.unos_recibidos} unos, {par}" if f.cuadra
+                         else f"✗ {f.unos_recibidos} unos: no es {par}")
+                self._escribir(X_ESTADO, y + ALTO_REN / 2, texto, font=self.f.etiqueta_medio,
+                               fill=theme.ACK if f.cuadra else theme.ERROR)
+            y += ALTO_REN
+        if paso == 1:                       # el BCC de abajo lo calcula A en el último tramo
+            self._fila_bcc(y + 6, "BCC", an.lrc.bcc_enviado, an.lrc.bcc_enviado,
+                           _columnas_bcc(prog), not an.en_uso("lrc"))
+
+    def _fila_bcc(self, y: float, nombre: str, valor: int, comparar: int, listos: int,
+                  punteada: bool = False, tags: tuple = ()) -> None:
+        self._escribir(X_NOMBRE, y + ALTO_REN / 2, nombre, font=self.f.etiqueta_medio)
         for k in range(8):
-            mala = k in malas_lrc
-            self._etiqueta(p, LRC_BITS + k * CELDA + CELDA / 2 - 1, y, "✕" if mala else "✓",
-                           anchor="center", fill=theme.ERROR if mala else theme.ACK,
-                           font=self.f.cuerpo_medio, tags=("marca_mala" if mala else "marca",))
+            malo = k < listos and (valor ^ comparar) >> (7 - k) & 1
+            self._celda(X_BITS + k * CEL, y, CEL, ALTO_REN,
+                        str(valor >> (7 - k) & 1) if k < listos else "",
+                        fondo=theme.ERROR if malo else theme.DATOS_SUAVE if k < listos
+                        else theme.PAPEL, borde=theme.ERROR if malo else theme.TINTA2,
+                        color=theme.PAPEL if malo else theme.TINTA,
+                        punteada=punteada, tags=tags)
 
-        for k in malas_lrc:
-            self._marco_columna(p, k, 6, 8 + 3 * ALTO_RENGLON)
-        self.v_ciego.set(self._explicar_ciego(filas, paridad))
-
-    @staticmethod
-    def _marco_columna(cv: tk.Canvas, k: int, y0: float, y1: float) -> None:
-        x = LRC_BITS + k * CELDA
-        cv.create_rectangle(x - 1, y0, x + CELDA - 1, y1, outline=theme.ERROR, width=2,
-                            tags=("marco_columna",))
-
-    @staticmethod
-    def _explicar_ciego(filas: list[R.FilaVRC], paridad: str) -> str:
-        ciega = next((f for f in filas if f.no_se_nota), None)
-        if ciega is None:
-            return ("Para ver el punto ciego del VRC, elige en la columna el caso «2 bits en un "
-                    "byte».")
-        return (f"Por qué VRC no ve el byte {ciega.numero}: salió con {ciega.unos_enviados} unos "
-                f"({paridad}, contando P) y llegó con {ciega.unos_recibidos}, también "
-                f"{paridad}. Cada bit cambiado suma o resta un uno: con una cantidad par de "
-                "cambios en el byte, la paridad queda igual. Solo ve cantidades impares.")
+    # ------------------------------------------------------------------ LRC
+    def _cuerpo_lrc(self, y0: float, paso: int, prog: float, _h: int, _c: float) -> None:
+        an, cv = self.analisis, self.cv
+        t = an.lrc
+        renglones = self._renglones("lrc")
+        self._encabezado_tabla(y0 + 4, False)
+        y = y0 + 26
+        cols_hechas = 8 if prog >= 1 else min(int(prog * 8) + 1, 8)
+        alto_tabla = len(renglones) * ALTO_REN
+        y_bcc = y + alto_tabla + 6
+        for k in range(cols_hechas):                 # las columnas que ya se revisaron
+            x = X_BITS + k * CEL
+            if k in t.columnas_malas:
+                cv.create_rectangle(x - 1, y, x + CEL - 1, y_bcc + 3 * ALTO_REN,
+                                    fill=theme.ERROR_SUAVE, outline=theme.ERROR, width=2,
+                                    tags=("columna_mala",))
+        for pos, i in enumerate(renglones):
+            if i is None:
+                self._hueco(y, renglones[pos + 1] - renglones[pos - 1] - 1)
+            else:
+                f = t.filas[i]
+                bits = f.bits
+                self._escribir(X_NOMBRE, y + ALTO_REN / 2, f"{f.numero} · {f.nombre}",
+                               font=self.f.etiqueta)
+                for k in range(8):
+                    malo = k in f.cambiados
+                    self._celda(X_BITS + k * CEL, y, CEL, ALTO_REN, bits[k],
+                                fondo=theme.ERROR if malo else theme.PANEL,
+                                borde=theme.ERROR if malo else theme.REGLA,
+                                color=theme.PAPEL if malo else theme.TINTA)
+            y += ALTO_REN
+        y = y_bcc
+        cv.create_line(X_NOMBRE, y - 3, X_BITS + 8 * CEL, y - 3, fill=theme.TINTA)
+        self._fila_bcc(y, "BCC que llegó", t.bcc_llegado, t.bcc_enviado, 8,
+                       not an.en_uso("lrc"), ("bcc",))
+        self._fila_bcc(y + ALTO_REN, "BCC que calcula B", t.bcc_calculado, t.bcc_llegado,
+                       cols_hechas, False, ("bcc_calculado",))
+        self._escribir(X_NOMBRE, y + 2.5 * ALTO_REN, "¿Cuadra la columna?", font=self.f.etiqueta)
+        for k in range(cols_hechas):
+            mala = k in t.columnas_malas
+            self._escribir(X_BITS + k * CEL + CEL / 2 - 1, y + 2.5 * ALTO_REN,
+                           "✕" if mala else "✓", anchor="center",
+                           fill=theme.ERROR if mala else theme.ACK, font=self.f.cuerpo_medio,
+                           tags=("marca_mala" if mala else "marca",))
+        if prog < 1:                                 # la barra que recorre las columnas
+            x = X_BITS + (cols_hechas - 1) * CEL
+            cv.create_rectangle(x - 2, y0 + 20, x + CEL, y_bcc + 3 * ALTO_REN, outline=theme.DATOS,
+                                width=3, tags=("barra_lrc",))
 
     # ------------------------------------------------------------------ CRC
-    def _dibujar_crc(self) -> None:
-        e = self.escena
-        nombres = R.nombres_contenido(e.enviada)
-        self._opciones = list(range(1, 1 + len(nombres)))
-        elegido = self.byte_crc
-        if elegido not in self._opciones:
-            elegido = R.byte_por_defecto(e.enviada, e.recibida)
-        self.combo_byte.configure(values=[
-            f"Byte {i + 1} · {nombres[i - 1]} · {e.enviada[i]:08b}"
-            + (" · llegó dañado" if e.enviada[i] != e.recibida[i] else "")
-            for i in self._opciones])
-        poli = self.polinomio
-        g = R.grado(poli)
-        self.combo_byte.current(self._opciones.index(elegido))
-        pasos = R.crc_pasos(f"{e.enviada[elegido]:08b}", poli, f"{e.recibida[elegido]:08b}")
-        origen = (f"Byte {elegido + 1} ({nombres[elegido - 1]}) {de_la_trama(e)}, "
-                  "subrayado en la tira")
-        self.marcados = (elegido,)
-        self.pasos = pasos
-        self.v_origen.set(f"{origen}. Polinomio {poli} = {R.texto_polinomio(poli)}, grado {g}: "
-                          f"se agregan {g} ceros.")
+    def _cuerpo_crc(self, y0: float, paso: int, prog: float, hechos: int, caida: float) -> None:
+        an, cv = self.analisis, self.cv
+        a = paso == 2
+        div = an.crc_a if a else an.crc_b
+        n = div.n
+        self._escribir(X_NOMBRE, y0 + 12, "A: mensaje y 16 ceros ÷ 0x11021" if a else
+                       "B: lo que llegó y su CHECK ÷ 0x11021", font=self.f.cuerpo_medio)
+        self._escribir(ANCHO - 10, y0 + 14, f"XOR {hechos} de {n}", anchor="e",
+                       font=self.f.cifra, tags=("contador",))
+        # --- la cinta, con la ventana de 17 bits
+        pos = div.posicion_ventana(hechos)
+        inicio = min(max(pos - 24, 0), max(len(div.bits) - N_COL, 0))
+        cinta = div.cinta(hechos)
+        # lo que salió de A: el mensaje y el residuo (B marca en rojo lo que difiere)
+        salio = an.crc_a.bits[:-D.GRADO] + format(an.crc_a.residuo, f"0{D.GRADO}b")
+        y = y0 + 52
+        self._escribir(X_NOMBRE, y - 16, f"bits {inicio + 1} a {min(inicio + N_COL, len(cinta))} "
+                       f"de {len(cinta)}", font=self.f.etiqueta, fill=theme.TINTA2)
+        for col in range(inicio, min(inicio + N_COL, len(cinta))):
+            x = X_NOMBRE + (col - inicio) * CW
+            dentro = pos <= col < pos + D.ANCHO_VENTANA
+            hecho = hechos > 0 and col < pos
+            danado = not a and div.bits[col] != salio[col]
+            cv.create_rectangle(x, y, x + CW, y + ALTO_CINTA,
+                                fill=theme.ERROR if danado else theme.DATOS_SUAVE if dentro
+                                else theme.PAPEL, outline=theme.REGLA_SUAVE, tags=("cinta",))
+            cv.create_text(x + CW / 2, y + ALTO_CINTA / 2, text=cinta[col],
+                           font=self.f.dato, fill=theme.PAPEL if danado else
+                           theme.REGLA if hecho else theme.TINTA)
+        x0 = X_NOMBRE + (pos - inicio) * CW
+        cv.create_rectangle(x0 - 1, y - 3, x0 + D.ANCHO_VENTANA * CW + 1, y + ALTO_CINTA + 3,
+                            outline=theme.DATOS, width=3, tags=("ventana",))
+        # --- el polinomio bajo la ventana y la tira del cociente
+        poli = format(0x11021, f"0{D.ANCHO_VENTANA}b")
+        for k, bit in enumerate(poli):
+            cv.create_text(x0 + k * CW + CW / 2, y + ALTO_CINTA + 14, text=bit, font=self.f.dato,
+                           fill=theme.DATOS)
+        yq = y + ALTO_CINTA + 34
+        self._escribir(X_NOMBRE, yq - 9, "cociente", font=self.f.etiqueta, fill=theme.TINTA2)
+        cociente = div.cociente(hechos)
+        for i, bit in enumerate(cociente):
+            col = i + D.GRADO
+            if inicio <= col < inicio + N_COL:
+                x = X_NOMBRE + (col - inicio) * CW
+                cv.create_text(x + CW / 2, yq + 8, text=bit, font=self.f.dato,
+                               fill=theme.ACK if bit == "1" else theme.REGLA, tags=("cociente",))
+        # --- la lupa con los últimos XOR
+        yl = yq + 34
+        cv.create_rectangle(X_NOMBRE, yl, X_NOMBRE + 520, yl + 112, outline=theme.TINTA2,
+                            fill=theme.PANEL, tags=("lupa",))
+        self._escribir(X_NOMBRE + 10, yl + 12, "Lupa: los últimos XOR (ventana ⊕ polinomio)",
+                       font=self.f.etiqueta, fill=theme.TINTA2)
+        ultimos = div.xors[max(hechos - 3, 0):hechos]
+        for j, xr in enumerate(ultimos):
+            numero = hechos - len(ultimos) + j + 1
+            nuevo = j == len(ultimos) - 1
+            self._escribir(X_NOMBRE + 10, yl + 38 + j * 22,
+                           f"{numero:>3}  {xr.antes:017b} ⊕ {0x11021:017b} = {xr.despues:017b}",
+                           font=self.f.dato, fill=theme.TINTA if nuevo else theme.TINTA2,
+                           tags=("xor_lupa",))
+        if not ultimos:
+            self._escribir(X_NOMBRE + 10, yl + 44, "Todavía no hay ningún XOR.",
+                           font=self.f.etiqueta, fill=theme.TINTA2)
+        # --- el residuo, el CHECK o el veredicto de B
+        xr_, yr = X_NOMBRE + 580, yl + 6
+        listo = hechos >= n and caida > 0
+        self._escribir(xr_, yr + 8, "Residuo", font=self.f.etiqueta_medio)
+        reveladas = int(caida * D.GRADO + 0.5) if listo else 0
+        for k in range(D.GRADO):
+            bit = div.residuo >> (15 - k) & 1
+            visible = k < reveladas
+            malo = visible and not a and div.residuo != 0
+            bueno = visible and not a and div.residuo == 0
+            self._celda(xr_ + 70 + k * CHK_PASO, yr, CHK_PASO, CHK_ALTO, str(bit) if visible else "",
+                        fondo=theme.ERROR if malo else theme.ACK if bueno else
+                        theme.DATOS_SUAVE if visible else theme.PAPEL, borde=theme.TINTA2,
+                        color=theme.PAPEL if malo or bueno else theme.TINTA, tags=("residuo",))
+        if a:
+            en_uso = an.en_uso("crc")
+            self._escribir(xr_, yr + 52, "CHECK", font=self.f.etiqueta_medio)
+            for k in range(D.GRADO):
+                bit = div.residuo >> (15 - k) & 1
+                cae = caida >= 1
+                self._celda(xr_ + 70 + k * CHK_PASO, yr + 44, CHK_PASO, CHK_ALTO,
+                            str(bit) if cae else "", fondo=theme.DATOS_SUAVE if cae
+                            else theme.PAPEL, borde=theme.TINTA2, punteada=not en_uso,
+                            tags=("check_caido",) + (("check_lleno",) if cae else ()))
+            if caida > 0:
+                self._escribir(xr_ + 70 + D.GRADO * CHK_PASO / 2, yr + 36, "↓", anchor="center",
+                               font=self.f.cuerpo_medio, fill=theme.DATOS)
+            self._escribir(xr_, yr + 82, "El residuo cae al CHECK de la trama." if en_uso else
+                           "El residuo cae a un CHECK que no viaja: así sería.",
+                           font=self.f.etiqueta, fill=theme.TINTA2)
+        elif listo and caida >= 1:
+            ok = div.residuo == 0
+            self._escribir(xr_, yr + 52, f"{div.residuo:04X} = " + ("0: cuadra ✓" if ok else
+                                                                  "distinto de 0: error ✗"),
+                           font=self.f.cuerpo_medio, fill=theme.ACK if ok else theme.ERROR,
+                           tags=("veredicto_crc",))
 
-        cv = self.division
-        cv.delete("all")
-        alto_a = self._dibujar_division(cv, 0, e.por_roles("Emisor (A): mensaje con ceros ÷ polinomio"),
-                                        pasos.emisor, ())
-        alto_b = self._dibujar_division(cv, X_RECEPTOR,
-                                        e.por_roles("Receptor (B): lo que llega ÷ polinomio"),
-                                        pasos.receptor, pasos.cambiados)
-        y = max(alto_a, alto_b) + 10
-        for x, renglones in (
-                (0, ((f"Residuo: {pasos.residuo}", theme.TINTA),
-                     (f"Trama enviada: {pasos.enviada}  (mensaje {pasos.mensaje} + residuo "
-                      f"{pasos.residuo})", theme.DATOS))),
-                (X_RECEPTOR, self._conclusion(pasos))):
-            for i, (texto, color) in enumerate(renglones):
-                cv.create_text(x, y + 20 * i, text=e.por_roles(texto), anchor="nw", fill=color,
-                               font=self.f.cuerpo_medio, tags=("conclusion",))
-        cv.configure(height=y + 44)
+    # ------------------------------------------------------------------ viaje y veredicto
+    def _viaje(self, y0: float, prog: float) -> None:
+        cv, e = self.cv, self.escena
+        y = y0 + 90
+        x_a, x_b = 90, ANCHO - 90
+        for x, letra in ((x_a, e.origen), (x_b, e.destino)):
+            cv.create_oval(x - 26, y - 26, x + 26, y + 26, fill=theme.DATOS_SUAVE,
+                           outline=theme.DATOS, width=2)
+            cv.create_text(x, y, text=letra, font=self.f.titulo, fill=theme.DATOS)
+        cv.create_line(x_a + 34, y, x_b - 34, y, fill=theme.DATOS, width=3, arrow="last",
+                       tags=("flecha",))
+        n = len(e.volteados)
+        xp = x_a + 80 + prog * (x_b - x_a - 160)
+        cv.create_rectangle(xp - 36, y - 16, xp + 36, y + 16, fill=theme.ERROR if n else theme.PAPEL,
+                            outline=theme.ERROR if n else theme.DATOS, width=2, tags=("paquete",))
+        cv.create_text(xp, y, text="trama", fill=theme.PAPEL if n else theme.DATOS,
+                       font=self.f.etiqueta_medio)
+        cv.create_text(ANCHO / 2, y + 62, text=tira.describir(e.volteados).capitalize(),
+                       font=self.f.cuerpo_medio, fill=theme.ERROR if n else theme.ACK)
 
-        c = R.crc16(e.enviada, e.recibida, e.metodo)
-        quien = "el CHECK trae" if c.en_uso else "A calcularía"
-        self.v_crc16.set(e.por_roles(
-            "La simulación usa CRC-16, polinomio 0x11021 = x^16 + x^12 + x^5 + 1, con el mismo "
-            "procedimiento: sobre SEQ, TIPO, LEN y datos, 16 ceros y las mismas restas XOR. "
-            "B vuelve a calcular el residuo y lo compara, que equivale a dividir lo recibido. "
-            f"En esta trama {quien} {c.llegado:04X} y B calcula {c.calculado:04X}."))
-
-    @staticmethod
-    def _conclusion(pasos: R.CRCPasos) -> tuple:
-        residuo = pasos.receptor.residuo
-        if pasos.detecta:
-            return ((f"Residuo {residuo}, distinto de cero", theme.ERROR),
-                    ("B detecta el error y descarta", theme.ERROR))
-        if pasos.cambiados:
-            return ((f"Residuo {residuo}: este polinomio no ve el error", theme.ERROR),
-                    ("B acepta un mensaje equivocado", theme.ERROR))
-        return ((f"Residuo {residuo}: llegó sin error", theme.ACK),
-                ("B acepta y quita el residuo", theme.ACK))
-
-    def _dibujar_division(self, cv: tk.Canvas, x: float, titulo: str, d: R.Division,
-                          cambiados: tuple[int, ...]) -> int:
-        """Dibuja la división como a mano, en columnas. Devuelve la y donde termina."""
-        cv.create_text(x, 9, text=titulo, anchor="w", fill=theme.TINTA, font=self.f.cuerpo_medio)
-        g = R.grado(d.polinomio)
-        x0 = x + 40 + len(d.polinomio) * DIGITO
-
-        def cifras(bits: str, columna: int, y: float, color: str = theme.TINTA,
-                   rojos: tuple[int, ...] = ()) -> None:
-            for k, bit in enumerate(bits):
-                cv.create_text(x0 + (columna + k) * DIGITO + DIGITO / 2, y, text=bit,
-                               font=self.f.dato,
-                               fill=theme.ERROR if columna + k in rojos else color)
-
-        y = 33
-        cifras(d.cociente, g, y, theme.ACK)       # cada cifra, sobre el último bit que se resta
-        cv.create_text(x0 + len(d.dividendo) * DIGITO + 10, y, text="cociente", anchor="w",
-                       fill=theme.TINTA2, font=self.f.etiqueta)
-        cv.create_line(x0 - 4, y + 10, x0 + len(d.dividendo) * DIGITO + 2, y + 10,
-                       fill=theme.TINTA)
-        y += 21
-        cifras(d.dividendo, 0, y, rojos=cambiados)
-        cv.create_text(x0 - 10, y, text=f"{d.polinomio} )", anchor="e", fill=theme.DATOS,
-                       font=self.f.dato)
-        for n, paso in enumerate(d.pasos):
-            if n or paso.posicion:               # se bajan bits hasta tener un 1 a la izquierda
-                y += PASO_Y
-                cifras(paso.minuendo, paso.posicion, y)
-            y += PASO_Y
-            cifras(d.polinomio, paso.posicion, y, theme.DATOS)
-            izquierda = x0 + paso.posicion * DIGITO
-            cv.create_text(izquierda - 6, y, text="XOR", anchor="e", fill=theme.TINTA2,
-                           font=self.f.etiqueta, tags=("resta",))
-            cv.create_line(izquierda, y + 9, izquierda + (g + 1) * DIGITO, y + 9,
-                           fill=theme.TINTA)
-        y += PASO_Y + 3
-        columna = len(d.dividendo) - g
-        cv.create_rectangle(x0 + columna * DIGITO - 2, y - 9, x0 + len(d.dividendo) * DIGITO + 2,
-                            y + 9, fill=theme.RESALTADOR, outline="")
-        cifras(d.residuo, columna, y)
-        cv.create_text(x0 + len(d.dividendo) * DIGITO + 10, y, text="residuo", anchor="w",
-                       fill=theme.TINTA2, font=self.f.etiqueta)
-        return int(y + 10)
-
-    # ------------------------------------------------------------------ resumen
-    def _dibujar_resumen(self) -> None:
-        e = self.escena
-        self.veredictos = R.resumen(e.enviada, e.recibida, e.metodo, self.v_paridad.get())
-        t = self.tabla
-        t.delete("all")
-        for x, texto in ((8, "Método"), (150, "Por qué"), (ANCHO - 8, "¿Lo detecta?")):
-            self._etiqueta(t, x, 11, texto, anchor="e" if x > 150 else "w")
-        t.create_line(0, 22, ANCHO, 22, fill=theme.TINTA)
-        for i, v in enumerate(self.veredictos):
-            y0 = 23 + 48 * i
-            if v.en_uso:
-                t.create_rectangle(0, y0, ANCHO, y0 + 48, fill=theme.RESALTADOR, outline="")
-            self._etiqueta(t, 8, y0 + 24, v.nombre + (" · en uso" if v.en_uso else ""),
-                           fill=theme.TINTA, font=self.f.cuerpo_medio)
-            self._etiqueta(t, 150, y0 + 24, v.porque, fill=theme.TINTA, font=self.f.cuerpo,
-                           width=830)
-            marca, color = {True: ("Sí", theme.ACK), False: ("No", theme.ERROR),
-                            None: ("—", theme.TINTA2)}[v.detecta]
-            self._etiqueta(t, ANCHO - 8, y0 + 24, marca, anchor="e", fill=color,
-                           font=self.f.cifra)
-            t.create_line(0, y0 + 48, ANCHO, y0 + 48, fill=theme.REGLA)
+    def _veredicto(self, y0: float) -> None:
+        texto = self.foco.decision.texto
+        self.cv.create_text(ANCHO / 2, y0 + 70, text=texto, font=self.f.titulo, fill=theme.TINTA,
+                            width=ANCHO - 80, justify="center", tags=("decision",))

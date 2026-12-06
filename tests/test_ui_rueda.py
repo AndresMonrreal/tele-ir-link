@@ -77,14 +77,13 @@ def test_el_touchpad_tambien_desplaza(app, poner_trama, nombre, atributo):
 
 def test_la_rueda_sobre_un_selector_no_cambia_la_opcion(app, poner_trama):
     pg = _abrir(app, poner_trama, "Detección", "deteccion")
-    for combo in (app.barra.cb_factor, pg.combo_byte, pg.combo_poli):
+    for combo in (app.barra.cb_factor,):
         pg.lienzo.yview_moveto(0)
         antes = combo.current()
         _girar(app, combo)
         for _ in range(16):
             _touchpad(app, combo, -40)
         assert combo.current() == antes, str(combo)
-    assert pg.lienzo.yview()[0] > 0
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)
@@ -97,17 +96,6 @@ def test_sobre_la_tira_comun_la_rueda_la_mueve_de_lado(app, poner_trama, nombre,
     for _ in range(300):                         # en su tope sigue siendo la tira
         _girar(app, cv)
     assert cv.xview()[1] == 1 and pg.lienzo.yview()[0] == 0
-
-
-def test_las_tablas_largas_ceden_a_la_pagina_en_su_tope(app, poner_trama):
-    pg = _abrir(app, poner_trama, "Detección", "deteccion", datos=bytes(100))
-    pg.tablas.yview_moveto(0)
-    _girar(app, pg.tablas)
-    assert pg.tablas.yview()[0] > 0 and pg.lienzo.yview()[0] == 0
-    pg.tablas.yview_moveto(1)
-    app.update()
-    _girar(app, pg.tablas)
-    assert pg.lienzo.yview()[0] > 0
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)

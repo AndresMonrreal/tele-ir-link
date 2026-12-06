@@ -106,8 +106,14 @@ La ventana abre en Enlace.
   dice si el mensaje llegó correcto. «Ver la señal de la trama k» salta a ese evento y abre Ruido.
 - **Ruido:** qué bits se dañaron y un osciloscopio de 2 bytes de la trama (clic en otro byte para
   verlo), cuyo barrido sigue el reloj.
-- **Detección:** las tablas de VRC (paridad par o impar) y LRC, la división del CRC paso a paso
-  sobre un byte (polinomios 1101, 1011 o 10011) y un resumen de qué detecta VRC, LRC y CRC-16.
+- **Detección:** una animación de 7 pasos con 4 carriles en acordeón (Ninguno, VRC, LRC y
+  CRC-16), uno desplegado por paso: A calcula el bit P de cada byte y el BCC, A divide el CRC-16
+  real (0x11021) sobre la trama con una ventana de 17 bits, la trama viaja con el daño, y B
+  revisa el VRC (cada byte en verde o rojo), el LRC (una barra recorre las columnas) y el CRC
+  (la misma división: residuo 0 cuadra). Cada carril termina con un sello: DETECTADO, PASÓ SIN
+  VERSE o SIN DAÑO. Los CHECK de los métodos que no son el de la columna van punteados (no
+  viajan; se supone que A los calculó) y cada carril tiene «Usar este método». El reloj espera
+  mientras corren los pasos solo en las tramas de datos dañadas.
 - **Hamming:** una animación de 7 pasos de un bloque (un nibble) de la trama en foco, con la
   notación de clase (b4 b3 b2 k3 b1 k2 k1): A coloca los datos, cada círculo del diagrama de
   Venn calcula su k con paridad par, la palabra viaja, se ven los bits dañados, B revisa cada

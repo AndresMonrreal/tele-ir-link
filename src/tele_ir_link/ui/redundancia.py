@@ -1,7 +1,7 @@
-"""VRC, LRC y CRC sobre la trama elegida, con todo lo que se dibuja paso a paso. Sin Tkinter.
+"""VRC, LRC y CRC sobre la trama elegida, y qué detecta cada uno. Sin Tkinter.
 
-Las paridades, el BCC y el CRC-16 salen de deteccion.py y de tramas.METODOS. Solo la división
-paso a paso se hace aquí (deteccion.crc no devuelve las restas); las pruebas comparan ambas.
+Las paridades, el BCC y el CRC-16 salen de deteccion.py y de tramas.METODOS. La división del CRC
+XOR por XOR (la que se anima) está en ui/deteccion_anim.py.
 
 Supuesto, igual para los tres métodos: si el método es el que usa la simulación, su redundancia
 es la que llegó en el CHECK (también puede venir dañada); si no, A la calculó y llegó intacta.
@@ -16,8 +16,6 @@ from tele_ir_link.tramas import METODOS, TAM_ENCABEZADO
 from tele_ir_link.ui import errores, senal, tira
 
 PARIDADES = ("par", "impar")          # la simulación usa par
-POLINOMIOS = ("1101", "1011", "10011")
-EJEMPLOS_CLASE = (("1010", "1101"), ("1001", "1011"))      # (mensaje, polinomio)
 COLUMNAS = tuple(f"b{7 - k}" for k in range(8))     # b7 es el bit de la izquierda
 
 
@@ -143,105 +141,7 @@ def tabla_lrc(enviada: bytes, recibida: bytes, metodo: str) -> TablaLRC:
     return TablaLRC(filas, enviado, check[0] if en_uso else enviado, deteccion.lrc(rec), en_uso)
 
 
-# ------------------------------------------------------------------ CRC paso a paso
-
-@dataclass(frozen=True)
-class Paso:
-    posicion: int      # columna del dividendo donde se alinea el polinomio
-    minuendo: str      # lo que hay arriba antes de restar
-    resultado: str     # minuendo XOR polinomio
-
-
-@dataclass(frozen=True)
-class Division:
-    dividendo: str
-    polinomio: str
-    pasos: tuple[Paso, ...]
-    residuo: str
-
-    @property
-    def cociente(self) -> str:
-        """Un bit por cada bit del dividendo que sobra: 1 donde se restó el polinomio."""
-        restas = {p.posicion for p in self.pasos}
-        n = len(self.dividendo) - grado(self.polinomio)
-        return "".join("1" if i in restas else "0" for i in range(n))
-
-
-def grado(polinomio: str) -> int:
-    return len(polinomio) - 1
-
-
-def texto_polinomio(polinomio: str) -> str:
-    """"1101" -> "x^3 + x^2 + 1"."""
-    terminos = []
-    for k, bit in enumerate(polinomio):
-        e = grado(polinomio) - k
-        if bit == "1":
-            terminos.append("1" if e == 0 else "x" if e == 1 else f"x^{e}")
-    return " + ".join(terminos)
-
-
-def dividir(dividendo: str, polinomio: str) -> Division:
-    """División módulo 2 como a mano: donde arriba hay un 1 se resta (XOR) el polinomio."""
-    g = grado(polinomio)
-    trabajo = list(dividendo)
-    pasos = []
-    for i in range(len(dividendo) - g):
-        if trabajo[i] != "1":
-            continue
-        arriba = "".join(trabajo[i:i + g + 1])
-        resta = format(int(arriba, 2) ^ int(polinomio, 2), f"0{g + 1}b")
-        trabajo[i:i + g + 1] = resta
-        pasos.append(Paso(i, arriba, resta))
-    return Division(dividendo, polinomio, tuple(pasos), "".join(trabajo[-g:]))
-
-
-@dataclass(frozen=True)
-class CRCPasos:
-    mensaje: str               # lo que quiere enviar A
-    mensaje_recibido: str
-    polinomio: str
-    emisor: Division           # mensaje + ceros, entre el polinomio
-    receptor: Division         # lo que llega, entre el polinomio
-
-    @property
-    def residuo(self) -> str:
-        return self.emisor.residuo
-
-    @property
-    def enviada(self) -> str:
-        return self.mensaje + self.residuo
-
-    @property
-    def recibida(self) -> str:
-        return self.receptor.dividendo
-
-    @property
-    def cambiados(self) -> tuple[int, ...]:
-        return tuple(i for i, (a, b) in enumerate(zip(self.enviada, self.recibida)) if a != b)
-
-    @property
-    def detecta(self) -> bool:
-        return "1" in self.receptor.residuo
-
-
-def crc_pasos(mensaje: str, polinomio: str, recibido: str | None = None) -> CRCPasos:
-    """``recibido``: el mensaje como llegó (el residuo viaja intacto en este ejemplo)."""
-    recibido = mensaje if recibido is None else recibido
-    emisor = dividir(mensaje + "0" * grado(polinomio), polinomio)
-    return CRCPasos(mensaje, recibido, polinomio, emisor,
-                    dividir(recibido + emisor.residuo, polinomio))
-
-
-def byte_por_defecto(enviada: bytes, recibida: bytes) -> int:
-    """Byte (índice en la trama) para el CRC paso a paso: el primero dañado que cubre el CHECK,
-    o el primer byte de datos."""
-    fin = TAM_ENCABEZADO + enviada[3]
-    for i in range(1, fin):
-        if enviada[i] != recibida[i]:
-            return i
-    return TAM_ENCABEZADO if enviada[3] else 1
-
+# ------------------------------------------------------------------ CRC-16
 
 @dataclass(frozen=True)
 class CRC16:

@@ -28,6 +28,9 @@ from tele_ir_link.ui.tabs.ruido import PestanaRuido
 
 PESTANAS: tuple[str, ...] = ("Enlace", "Ruido", "Detección", "Hamming", "Comparar ARQ")
 
+# las pestañas con animación paso a paso: el reloj espera en cada trama dañada
+GUIONES: dict[str, str] = {"Detección": T.DETECCION, "Hamming": T.HAMMING}
+
 ESPERA_PARAMETROS_MS = 120     # al escribir no se simula en cada tecla
 SONDEO_MS = 30
 AVISO_SIMULANDO_S = 0.15       # "Simulando…" solo si tarda más que esto
@@ -76,7 +79,7 @@ class App(tk.Tk):
         tr = self.transmision
         self.enlace = PestanaEnlace(self.area, self.fuentes, tr, self.abrir_senal)
         self.ruido = PestanaRuido(self.area, self.fuentes, tr)
-        self.deteccion = PestanaDeteccion(self.area, self.fuentes, tr)
+        self.deteccion = PestanaDeteccion(self.area, self.fuentes, tr, self._usar_metodo)
         self.hamming = PestanaHamming(self.area, self.fuentes, tr, self._usar_hamming)
         self.comparar = PestanaComparar(self.area, self.fuentes, tr, self._extender_reloj)
         self.paginas: dict[str, tk.Frame] = dict(
@@ -163,7 +166,8 @@ class App(tk.Tk):
             self._subrayados[n].configure(bg=theme.TINTA if activo else theme.PAPEL)
         self.paginas[nombre].pack(fill="both", expand=True)
         self.pestana = nombre
-        self.transmision.activar_pasos(nombre == "Hamming")
+        guion = GUIONES.get(nombre)
+        self.transmision.activar_pasos(guion is not None, guion or T.HAMMING)
         self._extender_reloj()
         self._refrescar_pagina()
 
@@ -175,10 +179,14 @@ class App(tk.Tk):
         pagina = self.paginas[self.pestana]
         self.barra.marcar(getattr(pagina, "marcados", ()), getattr(pagina, "marcados_bits", ()))
 
-    def _usar_hamming(self) -> None:
-        """Botón de la pestaña Hamming: cambia el método de la columna y simula otra vez."""
-        self.columna.v_deteccion.set(P.NOMBRES_DETECCION["hamming"])
+    def _usar_metodo(self, clave: str) -> None:
+        """Botón «Usar …» de Detección y Hamming: cambia el método de la columna y simula otra
+        vez."""
+        self.columna.v_deteccion.set(P.NOMBRES_DETECCION[clave])
         self.columna._emitir()
+
+    def _usar_hamming(self) -> None:
+        self._usar_metodo("hamming")
 
     def _extender_reloj(self) -> None:
         """Con Comparar a la vista el reloj llega hasta que termina el modo más lento."""
