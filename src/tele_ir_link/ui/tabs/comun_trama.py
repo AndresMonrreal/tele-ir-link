@@ -75,7 +75,10 @@ class PaginaTrama(PaginaDesplazable):
     def refrescar(self) -> None:
         """Se pone al día con el reloj: redibuja solo si cambió la trama en foco."""
         foco = self.tr.foco()
-        clave = None if foco is None else (self.tr.generacion, foco.indice)
+        # el reintento solo cambia lo que se ve cuando la trama no llegó (el texto "sin nada")
+        clave = (None if foco is None else
+                 (self.tr.generacion, foco.indice,
+                  foco.vencimiento if foco.escena.recibida is None else None))
         if clave == self._clave:
             self.foco = foco
             self.al_avanzar()
@@ -86,7 +89,7 @@ class PaginaTrama(PaginaDesplazable):
             self._sin_datos(self.nombre_pestana, SIN_TRAMAS)
         elif escena.recibida is None and self.necesita_llegada:
             self._sin_datos(f"{self.nombre_pestana} en {la_trama(escena)}",
-                            f"{escena.destino} no recibió nada que revisar")
+                            self.foco.decision.texto)
         else:
             self._mostrar_cuerpo(True)
             self.dibujar(True)

@@ -83,8 +83,9 @@ def planear(caso: str, mensaje: bytes, fragmento: int) -> Plan:
     if caso == PERDIDA:
         detalle = f"se pierde {donde}."
     elif caso == CORTADO:
-        detalle = (f"{donde} se corta el enlace y todo se pierde en ambos sentidos. "
-                   f"{REINTENTOS_CORTADO} reintentos en vez de 30.")
+        detalle = (f"el canal se corta {donde} y desde ahí no pasa nada en ningún sentido. "
+                   f"Máximo de reintentos reducido a {REINTENTOS_CORTADO} para este caso "
+                   "(normal: 30).")
     else:
         posiciones = POSICIONES[caso]
         bits = (f"el bit {posiciones[0]}" if len(posiciones) == 1 else

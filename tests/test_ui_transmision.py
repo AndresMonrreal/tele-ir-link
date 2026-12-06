@@ -112,7 +112,8 @@ def test_en_la_trama_perdida_y_su_temporizador_el_foco_es_la_perdida(arq):
         foco = tr.foco()
         assert foco.indice == perdida - 1 and foco.escena.recibida is None
         assert foco.decision.clave == T.NO_LLEGO
-        assert foco.decision.texto == "B no recibió nada que revisar"
+        assert foco.decision.texto == ("B no recibió nada que revisar" if k == perdida else
+                                       "B no recibió nada que revisar (reintento 1 de 30)")
     assert "Vence el temporizador de la trama 1 · en foco: Trama 1" in tr.encabezado()
     assert tr.encabezado().endswith("A→B · no llegó")
 
@@ -209,7 +210,7 @@ def test_cada_caso_dana_el_primer_envio_de_la_trama_1_sin_ruido_aleatorio():
 def test_enlace_cortado_cae_con_tres_reintentos_y_lo_dice(arq):
     res = simular_parametros(_p(caso=casos.CORTADO, arq=arq))
     assert res.caido and "3 reintentos" in res.caido
-    assert "3 reintentos en vez de 30" in res.nota_caso
+    assert "Máximo de reintentos reducido a 3 para este caso (normal: 30)" in res.nota_caso
     eventos = res.escenario.eventos
     corte = next(i for i, e in enumerate(eventos)
                  if e.tipo is TipoEvento.DATOS and e.seq == 1)

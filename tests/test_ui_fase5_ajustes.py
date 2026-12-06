@@ -301,20 +301,16 @@ def test_enlace_al_limite_algunos_modos_caen_y_el_mas_rapido_no_es_uno_de_ellos(
     assert "cayó en" in C.conclusion(resumen) and "hasta la caída" in C.conclusion(resumen)
 
 
-def test_comparar_muestra_el_aviso_de_enlace_caido_en_la_tarjeta(app):
+def test_comparar_el_promedio_de_un_modo_caido_va_en_la_linea_al_pie(app):
     pg = _abrir(app)
     p = _p_enlace_al_limite()
     pg.resumen = C.promediar(p, corridas=5)
     pg.n_corridas = next(iter(pg.resumen.values())).corridas
     pg._dibujar_tarjetas()
     for modo, r in pg.resumen.items():
-        textos = _textos(pg.tarjetas[modo])
-        aviso = [t for t in textos if t.startswith("Enlace caído en")]
-        assert bool(aviso) == bool(r.fallos)
-        if r.fallos:
-            assert f"Enlace caído en {r.fallos} de {r.corridas} corridas" in aviso[0]
-        assert ("Más rápido" in textos) == (modo == C.mas_rapido(pg.resumen))
-        assert f"{r.entrega:.0%}" in textos
+        pie = [t for t in _textos(pg.tarjetas[modo]) if t.startswith("Promedio de")]
+        assert len(pie) == 1 and f"Promedio de {r.corridas} corridas" in pie[0]
+        assert (f"caído en {r.fallos}" in pie[0]) == bool(r.fallos)
 
 
 # --------------------------------------------------------------------- experimentos.comparar_modos
@@ -478,12 +474,13 @@ def test_comparar_muestra_los_tres_modos_con_una_corrida_y_el_promedio(app):
     pg = _abrir(app)
     assert tuple(pg.corridas) == MODOS and tuple(pg.resumen) == MODOS
     assert pg.c.winfo_ismapped() and not pg.f_nada.winfo_ismapped()
-    assert "Promedio de 20 corridas" in pg.v_conclusion.get()
+    assert "Corrida animada" in pg.v_conclusion.get()
     assert "una sola corrida" in pg.v_nota.get() and "promedio de 20" in pg.v_nota.get()
     tarjetas = [t for modo in MODOS for t in _textos(pg.tarjetas[modo])]
     assert tarjetas.count("Más rápido") == 1
-    assert any("promedio de 20 corridas" in t for t in tarjetas)
+    assert sum(t.startswith("Promedio de 20 corridas") for t in tarjetas) == 3    # una al pie
     assert "Eficiencia" in tarjetas and "Retransmisiones" in tarjetas
+    assert "Temporizadores vencidos" in tarjetas
     for modo in MODOS:                                    # una sola escala para los tres
         assert pg.corridas[modo].escenario.modo == modo
     assert pg.t_total == max(C.tiempo_total(r) for r in pg.corridas.values())
@@ -569,7 +566,7 @@ def test_comparar_corre_en_un_hilo_y_las_tarjetas_esperan_el_promedio(app, monke
     app.update()                                          # la ventana sigue respondiendo
     soltar.set()
     pg.esperar_simulacion()
-    assert pg.resumen and pg.v_aviso.get() == "" and "Promedio de 20" in pg.v_conclusion.get()
+    assert pg.resumen and pg.v_aviso.get() == "" and "Corrida animada" in pg.v_conclusion.get()
 
 
 def test_comparar_cancela_el_promedio_viejo_si_cambian_los_parametros(app, monkeypatch):

@@ -69,7 +69,7 @@ def test_el_caso_se_dice_en_pantalla_y_apaga_el_ruido(app):
     assert not app.barra.aviso_caso.winfo_manager()
     assert str(app.columna.cb_nivel.cget("state")) == "readonly"
     _poner(app, casos.CORTADO)
-    assert "3 reintentos en vez de 30" in app.barra.v_caso.get()
+    assert "Máximo de reintentos reducido a 3 para este caso (normal: 30)" in app.barra.v_caso.get()
     assert app.barra.aviso_caso.winfo_ismapped()
     assert str(app.columna.cb_nivel.cget("state")) == "disabled"
     assert app.columna.parametros().config_ruido.prob_bit == 0
@@ -122,10 +122,12 @@ def test_trama_perdida_en_las_tres_pestanas(app):
         for nombre, pg in (("Detección", app.deteccion), ("Hamming", app.hamming)):
             app.seleccionar(nombre)
             app.update()
-            assert pg.v_sin.get() == "B no recibió nada que revisar"
+            assert pg.v_sin.get() == ("B no recibió nada que revisar" if k == _datos_1(tr) else
+                                      "B no recibió nada que revisar (reintento 1 de 30)")
             assert pg.aviso_sin.winfo_ismapped() and not pg.cuerpo.winfo_ismapped()
         assert app.barra.cv.find_withtag("perdida")
-        assert app.barra.v_decision.get() == "No recibió nada que revisar."
+        assert app.barra.v_decision.get() == ("No recibió nada que revisar." if k == _datos_1(tr)
+                                              else "No recibió nada que revisar (reintento 1 de 30).")
     tr.siguiente()
     while tr.foco().escena.recibida is None:
         tr.siguiente()
@@ -133,17 +135,20 @@ def test_trama_perdida_en_las_tres_pestanas(app):
     assert app.hamming.cuerpo.winfo_ismapped()          # vuelve a haber qué revisar
 
 
-def test_comparar_con_un_caso_oculta_las_tarjetas_y_el_texto_queda_a_la_vista(app):
+def test_comparar_con_un_caso_las_tarjetas_no_traen_promedio_y_el_texto_queda_a_la_vista(app):
     tr = _poner(app, casos.RAFAGA)
     app.seleccionar("Comparar ARQ")
     app.update()
     pg = app.comparar
     pg.esperar_simulacion()
     app.update()
-    assert pg.resumen is None and not any(t.winfo_ismapped() for t in pg.tarjetas.values())
-    assert "Ruido aleatorio" in pg.v_conclusion.get()
-    assert pg.l_conclusion.winfo_y() < pg.cvs["rechazo_selectivo"].winfo_y() + 200
+    assert pg.resumen is None and all(t.winfo_ismapped() for t in pg.tarjetas.values())
+    assert "Ruido aleatorio" in pg.v_nota.get() and "Corrida animada" in pg.v_conclusion.get()
+    assert pg.l_conclusion.winfo_y() >= pg.tarjetas["pare_espera"].winfo_y() + 200   # bajo las tarjetas
     assert pg.corridas["retroceda_n"] is tr.resultado
+    assert not any(t.startswith("Promedio de") for m in pg.tarjetas
+                   for t in (pg.tarjetas[m].itemcget(i, "text") for i in pg.tarjetas[m].find_all()
+                             if pg.tarjetas[m].type(i) == "text"))
     _poner(app, casos.ALEATORIO)
     pg.esperar_simulacion()
     app.update()

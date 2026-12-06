@@ -138,10 +138,17 @@ class Foco:
     evento: Evento                # la transmisión que se ve
     escena: EscenaTrama           # sus bytes enviados y recibidos
     prestado: bool = False        # el evento actual no lleva bytes: se ve otra trama
+    vencimiento: E.Vencimiento | None = None   # el evento actual es un temporizador
 
     @property
     def decision(self) -> Decision:
-        return que_hace(self.escena, self.evento)
+        d = que_hace(self.escena, self.evento)
+        v = self.vencimiento
+        if v is None or d.clave != NO_LLEGO:
+            return d
+        if v.se_rinde:                       # A ya no reenvía: la trama queda abandonada
+            return Decision(d.clave, f"{d.texto}: la trama {v.seq} quedó abandonada")
+        return Decision(d.clave, f"{d.texto} ({v.reintento_con_nota})")
 
 
 def indice_en_foco(eventos: list[Evento], k: int) -> int | None:
@@ -186,6 +193,8 @@ class Transmision:
         self._seg_paso = 0.0
         self._duraciones: tuple[float, ...] = ()      # lo que dura cada paso del evento retenido
         self._oyentes: list[Callable[[str], None]] = []
+        self._venc_de: Resultado | None = None
+        self._venc: dict[int, E.Vencimiento] = {}
 
     def suscribir(self, oyente: Callable[[str], None]) -> None:
         self._oyentes.append(oyente)
@@ -406,7 +415,19 @@ class Transmision:
         if i is None:
             return None
         prestado = self.k > 0 and i != self.k - 1
-        return Foco(i, eventos[i], E.escena_de_evento(self.resultado.escenario, i), prestado)
+        venc = self.vencimientos().get(self.k - 1) if self.k > 0 else None
+        return Foco(i, eventos[i], E.escena_de_evento(self.resultado.escenario, i), prestado,
+                    venc)
+
+    def vencimientos(self) -> dict[int, E.Vencimiento]:
+        """Los temporizadores de esta transmisión (se calculan una vez por resultado)."""
+        res = self.resultado
+        if res is None:
+            return {}
+        if self._venc_de is not res:
+            self._venc_de = res
+            self._venc = E.vencimientos(res.escenario, res.max_reintentos, bool(res.caido))
+        return self._venc
 
     # -------------------------------------------------------------- textos
     def encabezado(self) -> str:

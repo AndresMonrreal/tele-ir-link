@@ -15,13 +15,14 @@ comparación: la eficiencia solo cuenta tramas, y pare y espere siempre repite m
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from tele_ir_link.arq import MAX_REINTENTOS, MODOS
 from tele_ir_link.canal import Sentido
 from tele_ir_link.experimentos import ResumenModo, comparar_modos
+from tele_ir_link.eventos import TipoEvento
 from tele_ir_link.ui import enlace as E
-from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo
+from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo, nombre_arq
 from tele_ir_link.ui.simulacion import (SEMILLA, VENTANA_MAX_SELECTIVO, Resultado,
                                         simular_parametros)
 
@@ -70,6 +71,39 @@ def tiempo_total(res: Resultado) -> float:
     return E.duracion_total(res.escenario)
 
 
+@dataclass(frozen=True)
+class CifrasCorrida:
+    """Lo que dice la tarjeta de un modo: los números de **la corrida que se anima**."""
+
+    modo: str
+    tiempo_s: float
+    eficiencia: float          # 0 si el enlace cayó, igual que en el promedio
+    retransmisiones: int
+    vencidos: int              # temporizadores vencidos (no son comparables entre modos)
+    tramas_enviadas: int
+    correcta: bool             # el mensaje llegó completo y correcto
+    se_rinde: int | None       # trama en la que A se rindió (None si el enlace no cayó)
+
+
+def cifras_corrida(res: Resultado, mensaje: bytes) -> CifrasCorrida:
+    """Las cifras de una corrida. Los temporizadores se cuentan en la lista de eventos: en
+    Rechazo selectivo hay uno por trama, así que no miden lo mismo que en los otros modos."""
+    esc = res.escenario
+    vencidos = sum(1 for e in esc.eventos if e.tipo is TipoEvento.TEMPORIZADOR)
+    return CifrasCorrida(
+        esc.modo, tiempo_total(res), 0.0 if res.caido else res.stats.eficiencia,
+        res.stats.retransmisiones, vencidos, res.stats.tramas_enviadas,
+        not res.caido and res.recibido == mensaje,
+        E.trama_abandonada(esc) if res.caido else None)
+
+
+def mas_rapido_corrida(cifras: dict[str, CifrasCorrida]) -> str | None:
+    """El modo que termina antes en la corrida animada, entre los que entregan el mensaje
+    correcto (uno que se rinde antes no es "más rápido")."""
+    buenas = {m: c.tiempo_s for m, c in cifras.items() if c.correcta}
+    return min(buenas, key=buenas.get) if buenas else None
+
+
 def _comparables(resumen: dict[str, ResumenModo]) -> dict[str, float]:
     """Tiempo promedio de los modos con la mejor entrega (y que entregaron algo).
 
@@ -86,6 +120,41 @@ def mas_rapido(resumen: dict[str, ResumenModo]) -> str | None:
     """Modo con menor tiempo total promedio entre los que mejor entregan el mensaje."""
     con_tiempo = _comparables(resumen)
     return min(con_tiempo, key=con_tiempo.get) if con_tiempo else None
+
+
+def conclusion_corrida(cifras: dict[str, CifrasCorrida], ventana: int, semilla: int) -> str:
+    """La frase de abajo, sacada de **la corrida animada** (la misma que "Más rápido" y las
+    tarjetas), para que nunca se contradigan. El promedio vive aparte, en la línea al pie."""
+    cierre = f"Corrida animada (semilla {semilla})."
+    nombre = lambda m: nombre_arq(m, ventana)          # noqa: E731
+    buenas = {m: c.tiempo_s for m, c in cifras.items() if c.correcta}
+    if not buenas:
+        return ("En esta corrida el mensaje no llegó completo con ningún modo: no hay tiempo "
+                "que comparar. " + cierre)
+    mejor = min(buenas, key=buenas.get)
+    peor = max(buenas, key=buenas.get)
+    partes: list[str] = []
+    if len(buenas) == 1 and len(cifras) > 1:
+        partes.append(f"{nombre(mejor)} es el único que entrega el mensaje en esta corrida "
+                      f"({formato_tiempo(buenas[mejor])}); con los otros modos el tiempo no es "
+                      "comparable.")
+    elif buenas[peor] - buenas[mejor] < UMBRAL_PARECIDO * buenas[peor]:
+        partes.append("Los modos tardan casi lo mismo con estos parámetros "
+                      f"(la diferencia es menor a {UMBRAL_PARECIDO:.0%}).")
+    else:
+        menos = 1 - buenas[mejor] / buenas[peor]
+        partes.append(f"{nombre(mejor)} termina primero: {formato_tiempo(buenas[mejor])}, "
+                      f"{menos:.0%} menos que {nombre(peor)} ({formato_tiempo(buenas[peor])}).")
+    frugal = max(cifras, key=lambda m: cifras[m].eficiencia)
+    if (all(c.se_rinde is None for c in cifras.values()) and frugal != mejor
+            and cifras[frugal].eficiencia > cifras[mejor].eficiencia):
+        partes.append(f"{nombre(frugal)} repite menos tramas (eficiencia "
+                      f"{cifras[frugal].eficiencia:.0%}) pero no es el más rápido.")
+    rendidos = [f"{nombre(m)} en la trama {c.se_rinde}" for m, c in cifras.items()
+                if c.se_rinde is not None]
+    if rendidos:
+        partes.append("A se rindió con " + ", ".join(rendidos) + ".")
+    return " ".join(partes) + " " + cierre
 
 
 def conclusion(resumen: dict[str, ResumenModo]) -> str:

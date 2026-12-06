@@ -16,6 +16,7 @@ from tele_ir_link.canal import Sentido
 from tele_ir_link.ui import theme
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
+from tele_ir_link.ui.parametros import nombre_arq
 from tele_ir_link.ui.simulacion import Resultado
 from tele_ir_link.ui.tabs.base import PaginaDesplazable
 from tele_ir_link.ui.transmision import Transmision
@@ -54,6 +55,9 @@ class PestanaEnlace(PaginaDesplazable):
         self._link: int | None = None                 # envío de DATOS que abre el enlace
         self._rotulos: dict[str, list[tuple[float, float]]] = {}
         self._simplex = False
+        self._venc: dict[int, E.Vencimiento] = {}      # índice del temporizador -> reintento
+        self._aborto: E.Aborto | None = None
+        self._carril: dict[int, int] = {}              # y de su tramo punteado
         self._filas = FILAS_BITACORA
         self._construir()
         self.lienzo.bind("<Configure>", self._al_cambiar_alto, add="+")
@@ -111,6 +115,9 @@ class PestanaEnlace(PaginaDesplazable):
         self._simplex = res.simplex
         self.escala = E.escala_de(self.esc)
         self.t_total = E.duracion_total(self.esc)
+        self._venc = E.vencimientos(self.esc, res.max_reintentos, bool(res.caido))
+        self._carril = E.carriles_vencimientos(self._venc)
+        self._aborto = E.aborto(self.esc, res.max_reintentos, bool(res.caido))
         self.cursor = 0.0
         self._paso = None
         self._idx_cache = -1
@@ -131,10 +138,12 @@ class PestanaEnlace(PaginaDesplazable):
         self._poner_aviso(texto, error=True)
 
     def _poner_avisos(self, res: Resultado) -> None:
+        arq = nombre_arq(self.esc.modo, self.esc.ventana)
         if res.caido:
-            self._poner_aviso(f"Enlace caído: {res.caido}", error=True)
+            aborto = E.mensaje_aborto(E.trama_abandonada(self.esc), res.max_reintentos)
+            self._poner_aviso(f"{arq} · Enlace caído\n{aborto}", error=True)
             return
-        notas = list(res.notas)
+        notas = [arq] + list(res.notas)
         if res.sentido in NOTA_SENTIDO:
             notas.insert(0, NOTA_SENTIDO[res.sentido])
         if any(E.duracion_dibujo(self.esc, e, self.escala) > E.duracion_trama(self.esc, e)
@@ -161,7 +170,8 @@ class PestanaEnlace(PaginaDesplazable):
             self._dibujar_cifras(k)
             self._dibujar_fragmentos()
             self._dibujar_bitacora(k)
-            self.v_evento_txt.set(E.texto_evento(self.esc, k) if self.res else "")
+            self.v_evento_txt.set(E.texto_evento(self.esc, k, self._venc.get(k - 1), self._aborto) if self.res
+                                  else "")
 
     def _dibujar_leyenda(self) -> None:
         cv = self.leyenda
@@ -214,6 +224,13 @@ class PestanaEnlace(PaginaDesplazable):
         for y in (E.Y_A, E.Y_B):
             cv.create_line(E.X_BASE, y, 1104, y, fill=theme.TINTA, width=2)
 
+        # los vencimientos reservan su sitio antes que las respuestas: el aborto primero, y
+        # luego los demás (un ACK repetido se lee en la bitácora; "vence" no)
+        for i in sorted((i for i, e in enumerate(esc.eventos)
+                         if e.tipo is TipoEvento.TEMPORIZADOR),
+                        key=lambda i: not (i in self._venc and self._venc[i].se_rinde)):
+            self._temporizador(i, esc.eventos[i], off, xc)
+
         # tramas de datos
         for ev in esc.eventos:
             if ev.tipo is TipoEvento.DATOS and ev.enviada is not None:
@@ -225,9 +242,6 @@ class PestanaEnlace(PaginaDesplazable):
 
         # anotaciones. Prioridad cuando dos se encriman: arriba el reenvío y luego los
         # retrocesos más recientes; abajo las tramas más recientes. Lo oculto sigue en la bitácora.
-        for ev in esc.eventos:
-            if ev.tipo is TipoEvento.TEMPORIZADOR:
-                self._temporizador(ev, off, xc)
         grupo = E.grupo_reenvio(esc, self.cursor)
         if grupo:
             xa = E.x_de_t(sc.marcas(grupo[0].t_salida), off)
@@ -367,7 +381,7 @@ class PestanaEnlace(PaginaDesplazable):
                                   font=self.f.etiqueta_medio)
 
     def _hay_sitio(self, x: float, texto: str, ancla: str, fila: str = "respuestas",
-                   fuente: tkfont.Font | None = None) -> bool:
+                   fuente: tkfont.Font | None = None, contar: bool = True) -> bool:
         """Reserva el sitio de un rótulo en una fila; False si se encimaría con otro.
 
         Los rótulos que no caben se omiten y se cuentan para el aviso "etiquetas ocultas" (el
@@ -382,7 +396,8 @@ class PestanaEnlace(PaginaDesplazable):
         ocupados = self._rotulos.setdefault(fila, [])
         if tramo[0] < E.X_BASE or tramo[1] > 1112 or any(
                 tramo[0] < b and a < tramo[1] for a, b in ocupados):
-            self._rotulos_ocultos += 1
+            if contar:
+                self._rotulos_ocultos += 1
             return False
         ocupados.append(tramo)
         return True
@@ -401,20 +416,52 @@ class PestanaEnlace(PaginaDesplazable):
                                     tags=("rotulo",))
         cv.tag_lower(fondo, texto)
 
-    def _temporizador(self, ev: Evento, off: float, xc: float) -> None:
-        """Marca "temporizador N" sobre la línea de A, en el instante en que vence."""
+    def _temporizador(self, i: int, ev: Evento, off: float, xc: float) -> None:
+        """Un vencimiento: tramo punteado desde que el temporizador corre, marca "vence" en A y,
+        si es el último de un enlace caído, la marca roja "A se rinde"."""
         cv = self.cvd
-        x = E.x_de_t(self.escala.marcas(ev.t), off)
-        if x < E.X_BASE or x > 1104:
+        sc = self.escala
+        v = self._venc.get(i)
+        x = E.x_de_t(sc.marcas(ev.t), off)
+        x0 = E.x_de_t(sc.marcas(v.t_inicio), off) if v is not None else x
+        if x < E.X_BASE or x0 > 1104:
             return
         vencido = x <= xc + 0.5
-        color = theme.TINTA if vencido else theme.PERDIDA
-        cv.create_oval(x - 5, E.Y_A - 5, x + 5, E.Y_A + 5, fill=theme.RESALTADOR if vencido
-                       else theme.PAPEL, outline=color, width=2)
-        texto = f"temporizador {ev.seq}"
-        if self._hay_sitio(x - 9, texto, "e"):
-            self._escribir_rotulo(x - 9, 46, text=texto, anchor="e", fill=color,
-                                  font=self.f.etiqueta_medio)
+        rinde = v is not None and v.se_rinde
+        if v is not None:
+            y = E.Y_A - 5 - 3 * min(self._carril.get(i, 0), 2)
+            a, b = max(x0, E.X_BASE), min(x, 1104)
+            corrido = min(b, max(a, xc))
+            if b > corrido:                              # lo que falta, en gris
+                cv.create_line(corrido, y, b, y, fill=theme.PERDIDA, width=1.5, dash=(2, 3))
+            if corrido > a:                              # lo que ya pasó
+                cv.create_line(a, y, corrido, y, fill=theme.ERROR if rinde else theme.TINTA2,
+                               width=1.5, dash=(2, 3))
+        if E.X_BASE <= x <= 1104:
+            color = theme.ERROR if rinde else theme.TINTA if vencido else theme.PERDIDA
+            relleno = theme.ERROR if rinde and vencido else (
+                theme.RESALTADOR if vencido else theme.PAPEL)
+            radio = 6 if rinde else 5
+            cv.create_oval(x - radio, E.Y_A - radio, x + radio, E.Y_A + radio, fill=relleno,
+                           outline=color, width=2)
+        texto = f"temporizador {ev.seq}" if v is None else None
+        primero = v is not None and i == min(self._venc)     # la nota del máximo, una vez
+        opciones = [texto] if v is None else E.rotulos_vencimiento(v, primero)
+        color = theme.ERROR if rinde else theme.TINTA if vencido else theme.PERDIDA
+        self._rotulo_con_opciones(x - 9, 46, opciones, "e", color, forzar=rinde)
+
+    def _rotulo_con_opciones(self, x: float, y: float, opciones: list[str], ancla: str,
+                             color: str, forzar: bool = False) -> None:
+        """El primer texto de ``opciones`` que cabe en su fila; si ninguno, cuenta uno oculto."""
+        fuente = self.f.etiqueta_medio
+        for texto in opciones:
+            if self._hay_sitio(x, texto, ancla, "respuestas", fuente, contar=False):
+                self._escribir_rotulo(x, y, text=texto, anchor=ancla, fill=color, font=fuente)
+                return
+        if forzar and E.X_BASE <= x <= 1104:      # "A se rinde" no se puede perder
+            self._escribir_rotulo(x, y, text=opciones[-1], anchor=ancla, fill=color, font=fuente)
+        elif E.X_BASE <= x <= 1104:
+            self._rotulos_ocultos += 1
 
     def _dibujar_cifras(self, k: int) -> None:
         cv = self.cvf
@@ -559,7 +606,10 @@ class PestanaEnlace(PaginaDesplazable):
                 x_desc = self._etiqueta_deteccion(cv, y, E.danada_sin_detectar(esc, ev))
             elif E.corregida_por_hamming(esc, ev):
                 x_desc = self._pastilla_corregida(cv, y)
-            cv.create_text(x_desc, y, text=ev.descripcion, anchor="w", fill=normal,
+            idx = max(0, k - self._filas) + i
+            cv.create_text(x_desc, y, anchor="w", fill=normal,
+                           text=E.descripcion_bitacora(esc, idx, self._venc.get(idx),
+                                                       self._aborto),
                            font=self.f.cuerpo_medio if actual else self.f.cuerpo)
 
     def _etiqueta_deteccion(self, cv: tk.Canvas, y: float, sin_detectar: bool) -> int:

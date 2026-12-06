@@ -505,12 +505,15 @@ def test_enlace_caido_muestra_el_aviso_con_el_motivo(app):
     p = _p(config_ruido=ConfigRuido(prob_perdida=0.7), arq="pare_espera")
     res = next(r for s in range(40) if (r := simular_parametros(p, s, max_reintentos=5)).caido)
     pg.mostrar(res)
-    assert pg.v_aviso.get() == f"Enlace caído: {res.caido}"
+    assert pg.v_aviso.get() == ("Pare y espere · Enlace caído\n" +
+                                E.mensaje_aborto(E.trama_abandonada(res.escenario), 5))
     from tele_ir_link.ui import theme
     assert pg.aviso.cget("bg") == theme.ERROR
     pg.cursor, pg._idx_cache = pg.t_total, -1
     pg._dibujar_todo()                                      # dibuja el escenario parcial entero
-    assert pg.v_evento_txt.get() == E.texto_evento(res.escenario, len(res.escenario.eventos))
+    k = len(res.escenario.eventos)
+    assert pg.v_evento_txt.get() == E.texto_evento(res.escenario, k, pg._venc.get(k - 1),
+                                                   pg._aborto)
 
 
 def test_el_estado_del_encabezado_dice_enlace_caido(app):
@@ -526,7 +529,7 @@ def test_un_resultado_normal_limpia_el_aviso_de_caida(app):
     sin_ruido = simular_parametros(_p(config_ruido=ConfigRuido(), sentido=Sentido.DUPLEX))
     pg.mostrar(sin_ruido)
     from tele_ir_link.ui import theme
-    assert pg.v_aviso.get() == "" and pg.aviso.cget("bg") == theme.PAPEL
+    assert pg.v_aviso.get() == "Retroceda N (N = 4)" and pg.aviso.cget("bg") == theme.PAPEL
 
 
 def test_la_bitacora_marca_detectada_y_no_detectada(app):

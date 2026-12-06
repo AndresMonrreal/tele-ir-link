@@ -81,7 +81,8 @@ class App(tk.Tk):
         self.ruido = PestanaRuido(self.area, self.fuentes, tr)
         self.deteccion = PestanaDeteccion(self.area, self.fuentes, tr, self._usar_metodo)
         self.hamming = PestanaHamming(self.area, self.fuentes, tr, self._usar_hamming)
-        self.comparar = PestanaComparar(self.area, self.fuentes, tr, self._extender_reloj)
+        self.comparar = PestanaComparar(self.area, self.fuentes, tr, self._extender_reloj,
+                                         self._usar_arq)
         self.paginas: dict[str, tk.Frame] = dict(
             zip(PESTANAS, (self.enlace, self.ruido, self.deteccion, self.hamming,
                            self.comparar)))
@@ -183,6 +184,11 @@ class App(tk.Tk):
         """Botón «Usar …» de Detección y Hamming: cambia el método de la columna y simula otra
         vez."""
         self.columna.v_deteccion.set(P.NOMBRES_DETECCION[clave])
+        self.columna._emitir()
+
+    def _usar_arq(self, clave: str) -> None:
+        """Botón «Usar este método» de Comparar ARQ: pone ese ARQ en la columna y simula."""
+        self.columna.v_arq.set(P.NOMBRES_ARQ[clave])
         self.columna._emitir()
 
     def _usar_hamming(self) -> None:

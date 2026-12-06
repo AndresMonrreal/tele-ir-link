@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import bisect
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from tele_ir_link.arq import MAX_REINTENTOS
 from tele_ir_link.canal import MEDIOS
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
 from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
@@ -448,13 +449,74 @@ def frase_reenvio(seqs: list[int]) -> str:
     return "Reenvío de " + ", ".join(str(s) for s in seqs[:-1]) + f" y {seqs[-1]}"
 
 
-def texto_evento(esc: Escenario, k: int) -> str:
-    """Línea de la reproducción para el evento número ``k`` (1..N); 0 = antes del primero."""
+YA_EN_EL_CANAL = "Ya estaba en el canal cuando A se rindió."
+
+
+@dataclass(frozen=True)
+class Aborto:
+    """El instante en que A se rinde (en su último temporizador) y por qué trama."""
+
+    t: float
+    seq: int
+    maximo: int
+
+
+def aborto(esc: Escenario, maximo: int, caido: bool) -> Aborto | None:
+    """None si el enlace no cayó, o si la caída no vino de un temporizador (un NAK)."""
+    i = se_rinde_en_temporizador(esc, caido)
+    return None if i is None else Aborto(esc.eventos[i].t, esc.eventos[i].seq, maximo)
+
+
+def ya_estaba_en_el_canal(e: Evento, ab: Aborto | None) -> bool:
+    """Una trama o respuesta que salió antes de que A se rindiera y llega después: nadie la
+    puede parar, aunque A ya no espere nada."""
+    return (ab is not None and e.tipo is not TipoEvento.TEMPORIZADOR
+            and e.t_salida < ab.t - EPS and e.t > ab.t + EPS)
+
+
+def texto_evento(esc: Escenario, k: int, venc: Vencimiento | None = None,
+                 ab: Aborto | None = None) -> str:
+    """Línea de la reproducción para el evento número ``k`` (1..N); 0 = antes del primero.
+
+    ``venc`` (de ``vencimientos``) añade a un temporizador su número de reintento o, si es el
+    último, el aborto. ``ab`` (de ``aborto``) marca lo que ya estaba en el canal cuando A se
+    rindió y cierra el último evento con el aborto."""
+    texto = _texto_base(esc, k, venc)
+    if ab is None or k <= 0:
+        return texto
+    e = esc.eventos[k - 1]
+    if ya_estaba_en_el_canal(e, ab):
+        texto += " " + YA_EN_EL_CANAL
+    if k == len(esc.eventos) and e.tipo is not TipoEvento.TEMPORIZADOR:
+        texto += f" {mensaje_aborto(ab.seq, ab.maximo)}."
+    return texto
+
+
+def descripcion_bitacora(esc: Escenario, i: int, venc: Vencimiento | None,
+                         ab: Aborto | None) -> str:
+    """"Qué pasó" del evento ``i`` (0..N-1) en la bitácora: la misma frase que la línea del
+    evento, para los tres ARQ. La nota del máximo reducido va solo en esa línea."""
+    e = esc.eventos[i]
+    if e.tipo is TipoEvento.TEMPORIZADOR and venc is not None:
+        return texto_evento(esc, i + 1, replace(venc, normal=venc.maximo))
+    if ya_estaba_en_el_canal(e, ab):
+        return f"{e.descripcion} · ya estaba en el canal cuando A se rindió"
+    return e.descripcion
+
+
+def _texto_base(esc: Escenario, k: int, venc: Vencimiento | None = None) -> str:
     if k <= 0:
         primero = next((e for e in esc.eventos if e.tipo is TipoEvento.DATOS), None)
         return (f"A empieza a enviar la trama {primero.seq}." if primero
                 else "Sin eventos.")
     e = esc.eventos[k - 1]
+    if e.tipo is TipoEvento.TEMPORIZADOR and venc is not None:
+        if venc.se_rinde:
+            return (f"Vence el temporizador de la trama {e.seq}. "
+                    f"{mensaje_aborto(e.seq, venc.maximo)}.")
+        accion = venc.reenvio if venc.reenvio.startswith("reenvía") else f"reenvía {venc.reenvio}"
+        return (f"Vence el temporizador de la trama {e.seq} ({venc.reintento_con_nota}). "
+                f"A {accion}.")
     if e.tipo is TipoEvento.TEMPORIZADOR:
         return (f"Vence el temporizador de la trama {e.seq}."
                 + (f" {e.descripcion}." if e.descripcion else ""))
@@ -484,6 +546,145 @@ def etiqueta_anotacion(esc: Escenario, e: Evento, deteccion_nombre: str) -> str 
 
 def texto_retroceso(esc: Escenario, seq: int) -> str:
     return f"A retrocede a la {seq}" if esc.modo == "retroceda_n" else f"A reenvía la {seq}"
+
+
+# --- temporizador y aborto (solo se lee la lista de eventos: arq.py no cambia)
+
+@dataclass(frozen=True)
+class Vencimiento:
+    """Un temporizador que vence, con lo que la pantalla necesita para explicarlo."""
+
+    indice: int          # posición del evento TEMPORIZADOR en la lista
+    seq: int
+    t_inicio: float      # s: desde cuándo corría (el envío, o el ACK que lo reinició)
+    t_vence: float
+    n: int               # el n-ésimo vencimiento de esta trama
+    maximo: int          # reintentos que A permite antes de rendirse
+    se_rinde: bool       # el último: A no reenvía, abandona la trama
+    reenvio: str         # "reenvía la 1" / "desde la 1"
+    normal: int = MAX_REINTENTOS   # el máximo de reintentos de siempre (arq.MAX_REINTENTOS)
+
+    @property
+    def reintento(self) -> str:
+        return f"reintento {self.n} de {self.maximo}"
+
+    @property
+    def reducido(self) -> bool:
+        return self.maximo != self.normal
+
+    @property
+    def nota_maximo(self) -> str:
+        """Se dice una vez por pantalla: este caso usa menos reintentos que el resto."""
+        return f"máximo reducido para este caso; normal: {self.normal}"
+
+    @property
+    def reintento_con_nota(self) -> str:
+        return f"{self.reintento}; {self.nota_maximo}" if self.reducido else self.reintento
+
+
+def frase_reenvio_vencimiento(esc: Escenario, seq: int) -> str:
+    """Lo que A reenvía al vencer: la trama, o todo desde ella en Retroceda N."""
+    if esc.modo == "retroceda_n" and esc.ventana > 1:
+        return f"desde la {seq}"
+    return f"reenvía la {seq}"
+
+
+def _inicio_del_temporizador(esc: Escenario, seq: int, t_vence: float) -> float:
+    """Cuándo empezó a correr el temporizador que vence en ``t_vence``.
+
+    Sale con el envío de la trama. En Pare y espere y Retroceda N el de la base se reinicia
+    cuando un ACK (o NAK) mueve la base: ese instante pesa más que el envío. Se detecta
+    mirando si ``confirmadas`` crece con esa respuesta.
+    """
+    envios = [e.t_salida for e in esc.eventos
+              if e.tipo is TipoEvento.DATOS and e.seq == seq and e.t_salida < t_vence - EPS]
+    inicio = max(envios, default=t_vence)
+    if esc.modo == "rechazo_selectivo":
+        return inicio
+    antes = confirmadas(esc, inicio)
+    for e in esc.eventos:
+        if (e.tipo in (TipoEvento.ACK, TipoEvento.NAK) and e.estado is Estado.OK
+                and inicio < e.t <= t_vence + EPS):
+            ahora = confirmadas(esc, e.t)
+            if ahora != antes:
+                antes, inicio = ahora, e.t
+    return inicio
+
+
+def se_rinde_en_temporizador(esc: Escenario, caido: bool) -> int | None:
+    """Índice del temporizador en el que A se rinde: el último de un enlace caído, si A no
+    volvió a transmitir después (si lo hizo, la caída vino por otro lado: un NAK)."""
+    if not caido:
+        return None
+    indices = [i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.TEMPORIZADOR]
+    if not indices:
+        return None
+    t = esc.eventos[indices[-1]].t
+    if any(e.tipo is TipoEvento.DATOS and e.t_salida >= t - EPS for e in esc.eventos):
+        return None
+    return indices[-1]
+
+
+def vencimientos(esc: Escenario, maximo: int, caido: bool = False) -> dict[int, Vencimiento]:
+    """Cada temporizador de la lista (por su índice) con su número de reintento."""
+    rinde = se_rinde_en_temporizador(esc, caido)
+    cuenta: dict[int, int] = {}
+    salida: dict[int, Vencimiento] = {}
+    for i, e in enumerate(esc.eventos):
+        if e.tipo is not TipoEvento.TEMPORIZADOR:
+            continue
+        cuenta[e.seq] = n = cuenta.get(e.seq, 0) + 1
+        salida[i] = Vencimiento(i, e.seq, _inicio_del_temporizador(esc, e.seq, e.t), e.t,
+                                min(n, maximo), maximo, i == rinde,
+                                frase_reenvio_vencimiento(esc, e.seq))
+    return salida
+
+
+def rotulos_vencimiento(v: Vencimiento, con_nota: bool = False) -> list[str]:
+    """Textos de la marca de un vencimiento, del más completo al más corto: se usa el primero
+    que cabe en el diagrama (Rechazo selectivo junta muchos vencimientos)."""
+    if v.se_rinde:
+        return [f"A se rinde · trama {v.seq} · tras {_reintentos(v.maximo)}",
+                f"A se rinde · trama {v.seq}", "A se rinde"]
+    largo = ([f"vence · {v.reenvio} · {v.reintento} ({v.nota_maximo})"]
+             if con_nota and v.reducido else [])        # la nota va en un solo rótulo
+    return largo + [f"vence · {v.reenvio} · {v.reintento}", f"vence · {v.reenvio} ({v.n}/{v.maximo})",
+            f"vence {v.n}/{v.maximo}", f"{v.n}/{v.maximo}"]
+
+
+def carriles_vencimientos(venc: dict[int, Vencimiento]) -> dict[int, int]:
+    """Carril (0 = el de abajo) de cada tramo punteado: los que se encimarían en el tiempo
+    van en carriles distintos. Con una sola trama a la vez todos quedan en el 0."""
+    libres: list[float] = []              # cuándo termina el último tramo de cada carril
+    salida: dict[int, int] = {}
+    for i, v in sorted(venc.items(), key=lambda kv: (kv[1].t_inicio, kv[0])):
+        for c, fin in enumerate(libres):
+            if fin <= v.t_inicio + EPS:
+                libres[c], salida[i] = v.t_vence, c
+                break
+        else:
+            libres.append(v.t_vence)
+            salida[i] = len(libres) - 1
+    return salida
+
+
+def _reintentos(n: int) -> str:
+    return f"{n} reintento{'s' if n != 1 else ''}"
+
+
+def trama_abandonada(esc: Escenario) -> int | None:
+    """La trama en la que A se rinde: la del último temporizador; si la caída vino de un NAK,
+    la del último evento de DATOS."""
+    for e in reversed(esc.eventos):
+        if e.tipo is TipoEvento.TEMPORIZADOR:
+            return e.seq
+    return next((e.seq for e in reversed(esc.eventos) if e.tipo is TipoEvento.DATOS), None)
+
+
+def mensaje_aborto(seq: int | None, maximo: int) -> str:
+    """El aviso de aborto, igual en los tres ARQ: solo cambia la trama que nombra."""
+    donde = "" if seq is None else f" la trama {seq}"
+    return f"A se rinde:{donde or ' la trama'} no se confirmó tras {_reintentos(maximo)}"
 
 
 # --- paso a las pestañas de la trama (Ruido, Detección y Hamming)

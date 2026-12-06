@@ -16,6 +16,17 @@ NOMBRES_ARQ: dict[str, str] = {
     "retroceda_n": "Retroceda N",
     "rechazo_selectivo": "Rechazo selectivo",
 }
+
+
+def nombre_arq(arq: str, ventana: int) -> str:
+    """El ARQ con su ventana donde importa: "Retroceda N (N = 4)". Con N = 2 recuerda el
+    retroceda dos de clase. En el combobox de la columna va el nombre sin ventana."""
+    if arq != "retroceda_n":
+        return NOMBRES_ARQ[arq]
+    extra = ": el retroceda dos de clase" if ventana == 2 else ""
+    return f"{NOMBRES_ARQ[arq]} (N = {ventana}{extra})"
+
+
 NOMBRES_DETECCION: dict[str, str] = {
     "ninguno": "Ninguna", "vrc": "VRC", "lrc": "LRC", "crc": "CRC-16",
     "hamming": "Hamming",
