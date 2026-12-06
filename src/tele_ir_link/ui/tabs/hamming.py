@@ -56,6 +56,7 @@ class PestanaHamming(PaginaTrama):
                                   font=self.f.cuerpo, width=60)
         self.combo.pack(side="left")
         self.combo.bind("<<ComboboxSelected>>", self._al_elegir)
+        self.rueda_a_la_pagina(self.combo)
         self.b_clase = self._boton(fila, "Ejemplo de clase", self.ejemplo_de_clase)
         self.b_clase.pack(side="left", padx=(18, 0))
         self.b_trama = self._boton(fila, "Volver a la trama", self.volver_a_la_trama)

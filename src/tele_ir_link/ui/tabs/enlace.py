@@ -122,6 +122,7 @@ class PestanaEnlace(PaginaDesplazable):
                                       font=self.f.etiqueta, width=14)
         self.cb_factor.place(in_=w, x=1296 - 281, y=382 - 57, width=120, height=26)
         self.cb_factor.bind("<<ComboboxSelected>>", self._al_cambiar_factor)
+        self.rueda_a_la_pagina(self.cb_factor)
         self._poner_factores()
 
         self.cvf = tk.Canvas(w, width=1112, height=64, bg=theme.PAPEL, highlightthickness=0)

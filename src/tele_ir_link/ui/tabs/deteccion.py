@@ -11,6 +11,7 @@ from tkinter import ttk
 from tele_ir_link.ui import redundancia as R
 from tele_ir_link.ui import seleccion as S
 from tele_ir_link.ui import theme
+from tele_ir_link.ui.tabs.base import barra
 from tele_ir_link.ui.tabs.comun_trama import PaginaTrama
 
 ALTO_PAGINA = 1300            # se ajusta al contenido cada vez que se dibuja
@@ -58,11 +59,12 @@ class PestanaDeteccion(PaginaTrama):
         marco = tk.Frame(w, bg=theme.PAPEL)
         marco.pack(anchor="w")
         self.tablas = tk.Canvas(marco, width=ANCHO, height=ALTO_RENGLON, bg=theme.PAPEL,
-                                highlightthickness=0, yscrollincrement=ALTO_RENGLON)
+                                highlightthickness=0)
         self.tablas.pack(side="left")
-        self.vsb_tablas = tk.Scrollbar(marco, orient="vertical", command=self.tablas.yview)
+        self.vsb_tablas = barra(marco, "vertical", self.tablas.yview)
         self.tablas.configure(yscrollcommand=self.vsb_tablas.set)
-        self.tablas.bind("<MouseWheel>", self._rueda_tablas)
+        self.zona_con_scroll(self.tablas, self.vsb_tablas, 3 * ALTO_RENGLON,
+                             sigue_la_pagina=True)
         self.pie_tablas = self._lienzo(w, ANCHO, 74)
         self.v_ciego = self._texto(w, theme.TINTA, self.f.cuerpo)
 
@@ -84,6 +86,8 @@ class PestanaDeteccion(PaginaTrama):
         self.combo_poli.current(0)
         self.combo_poli.pack(side="left")
         self.combo_poli.bind("<<ComboboxSelected>>", self._al_elegir_polinomio)
+        self.rueda_a_la_pagina(self.combo_byte)
+        self.rueda_a_la_pagina(self.combo_poli)
         self.b_clase = self._boton(fila, "Ejemplo de clase", lambda: self.ejemplo_de_clase(0))
         self.b_clase.pack(side="left", padx=(18, 0))
         self.b_clase2 = self._boton(fila, "Ejemplo de clase 2",
@@ -127,12 +131,6 @@ class PestanaDeteccion(PaginaTrama):
     @staticmethod
     def _rotulo_polinomio(p: str) -> str:
         return f"{p} = {R.texto_polinomio(p)}"
-
-    def _rueda_tablas(self, e: tk.Event) -> str | None:
-        if not self.vsb_tablas.winfo_manager():
-            return None
-        self.tablas.yview_scroll(-1 if e.delta > 0 else 1, "units")
-        return "break"
 
     # ------------------------------------------------------------------ controles
     @property

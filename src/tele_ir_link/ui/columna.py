@@ -10,6 +10,7 @@ from tele_ir_link.canal import MEDIOS
 from tele_ir_link.tramas import METODOS
 from tele_ir_link.ui import theme
 from tele_ir_link.ui import parametros as P
+from tele_ir_link.ui.tabs.base import al_girar_rueda, desplazar
 
 MARGEN = 24
 
@@ -49,7 +50,7 @@ class Columna(tk.Frame):
         self._ventana_cuerpo = self.lienzo.create_window(0, 0, window=self.cuerpo, anchor="nw")
         self.cuerpo.bind("<Configure>", self._ajustar_scroll)
         self.lienzo.bind("<Configure>", self._ajustar_scroll)
-        self.bind_all("<MouseWheel>", self._rueda, add="+")
+        al_girar_rueda(self.bind_all, self._rueda)
 
         self._construir()
         self._construyendo = False
@@ -147,11 +148,11 @@ class Columna(tk.Frame):
         self.lienzo.itemconfigure(self._ventana_cuerpo, width=self.lienzo.winfo_width())
         self.lienzo.configure(scrollregion=(0, 0, 1, self.cuerpo.winfo_reqheight()))
 
-    def _rueda(self, e: tk.Event) -> None:
+    def _rueda(self, e: tk.Event, delta: int) -> None:
         if self.cuerpo.winfo_reqheight() <= self.lienzo.winfo_height():
             return
-        if str(e.widget).startswith(str(self)):
-            self.lienzo.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        if delta and str(e.widget).startswith(f"{self}."):
+            desplazar(self.lienzo, delta, 40)
 
     # ------------------------------------------------------------ eventos
     def _al_editar_texto(self, _e: object) -> None:

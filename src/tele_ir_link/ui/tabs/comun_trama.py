@@ -8,7 +8,7 @@ from tkinter import ttk
 from tele_ir_link.ui import theme, tira
 from tele_ir_link.ui import seleccion as S
 from tele_ir_link.ui.parametros import Parametros
-from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable
+from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable, barra
 
 ANCHO_PAGINA = 1135
 MARGEN = 23
@@ -92,13 +92,11 @@ class TiraBits(tk.Frame):
         self.marcados: tuple[int, ...] = ()       # bytes que se subrayan (los del osciloscopio)
         self._trama = None
         self.cv = tk.Canvas(self, width=ANCHO_TIRA, height=tira.ALTO_FILA, bg=theme.PAPEL,
-                            highlightthickness=0, cursor="hand2",
-                            yscrollincrement=tira.ALTO_FILA)
+                            highlightthickness=0, cursor="hand2")
         self.cv.pack(side="left")
-        self.vsb = tk.Scrollbar(self, orient="vertical", command=self.cv.yview)
+        self.vsb = barra(self, "vertical", self.cv.yview)
         self.cv.configure(yscrollcommand=self.vsb.set)
         self.cv.bind("<Button-1>", self._clic)
-        self.cv.bind("<MouseWheel>", self._rueda)
 
     def _clic(self, e: tk.Event) -> None:
         escena = self.seleccion.escena
@@ -107,12 +105,6 @@ class TiraBits(tk.Frame):
         pos = tira.bit_en(self.cv.canvasx(e.x), self.cv.canvasy(e.y), len(escena.recibida))
         if pos is not None:
             self.seleccion.voltear(pos)
-
-    def _rueda(self, e: tk.Event) -> str | None:
-        if not self.vsb.winfo_manager():
-            return None                         # sin desplazamiento propio: que ruede la página
-        self.cv.yview_scroll(-1 if e.delta > 0 else 1, "units")
-        return "break"
 
     def dibujar(self) -> None:
         cv, f = self.cv, self.f
@@ -212,6 +204,8 @@ class PaginaTrama(PaginaDesplazable):
         self.sobre_tira.pack(fill="x", padx=MARGEN, pady=(10, 0))
         self.tira = TiraBits(w, fuentes, seleccion)
         self.tira.pack(anchor="w", padx=(MARGEN, 0), pady=(4, 0))
+        self.zona_con_scroll(self.tira.cv, self.tira.vsb, tira.ALTO_FILA)
+        self.rueda_a_la_pagina(self.barra.combo)
         self.cuerpo = tk.Frame(w, bg=theme.PAPEL)
         self.cuerpo.pack(fill="both", expand=True, padx=(MARGEN, 0), pady=(10, 0))
         seleccion.suscribir(self._al_seleccion)

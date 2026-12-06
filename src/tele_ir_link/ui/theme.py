@@ -103,6 +103,12 @@ def configurar_ttk(root: tk.Misc, fuentes: Fuentes) -> None:
                          arrowcolor=TINTA2, arrowsize=12, padding=(0, 2), relief="flat")
         estilo.map(nombre, fieldbackground=[("readonly", PANEL), ("focus", PANEL)],
                    bordercolor=[("focus", TINTA2)], foreground=[("disabled", TINTA2)])
+    for orientacion in ("Vertical", "Horizontal"):
+        nombre = f"Pagina.{orientacion}.TScrollbar"
+        estilo.configure(nombre, background=PERDIDA, troughcolor=REGLA_SUAVE,
+                         bordercolor=REGLA, lightcolor=PERDIDA, darkcolor=PERDIDA,
+                         arrowcolor=TINTA, arrowsize=16, gripcount=0)
+        estilo.map(nombre, background=[("pressed", TINTA), ("active", TINTA2)])
     root.option_add("*TCombobox*Listbox.font", fuentes.cuerpo)
     root.option_add("*TCombobox*Listbox.background", PAPEL)
     root.option_add("*TCombobox*Listbox.foreground", TINTA)

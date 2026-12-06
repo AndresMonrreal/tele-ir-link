@@ -97,6 +97,7 @@ class PestanaComparar(PaginaDesplazable):
                                       font=self.f.etiqueta, width=14)
         self.cb_factor.place(x=1015, y=54, width=120, height=26)
         self.cb_factor.bind("<<ComboboxSelected>>", self._al_cambiar_factor)
+        self.rueda_a_la_pagina(self.cb_factor)
         self._poner_factores()
 
         self.cvs: dict[str, tk.Canvas] = {}
