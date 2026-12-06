@@ -12,6 +12,7 @@ from tele_ir_link.ui import theme, tira
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui.casos import invertir
 from tele_ir_link.ui.escena import EscenaTrama
+from tele_ir_link.ui.tabs import hamming as tab_hamming
 
 
 def _trama(metodo="crc", datos=b"abcdefghijkl"):
@@ -499,3 +500,66 @@ def test_la_rafaga_deja_3_bits_en_un_bloque_que_hamming_no_nota_y_ese_se_ve_prim
     app.update()
     assert all(pg.cv.itemcget(f"circulo_{c}", "outline") == theme.ACK for c in A.CIRCULOS)
     assert "otra palabra válida" in A.vista(pg.pasos, 7).texto
+
+
+# ------------------------------------------------------------------ los rótulos de la diana
+
+def _hueco(a, b):
+    """Distancia (px) entre dos cajas (x0, y0, x1, y1): 0 si se tocan o se pisan."""
+    return max(a[0] - b[2], b[0] - a[2], 0), max(a[1] - b[3], b[1] - a[3], 0)
+
+
+def _rotulos_de_la_diana(pg):
+    """{texto: caja} de los rótulos pegados a una palabra y {texto: caja} de los del centro."""
+    cv = pg.cv
+    junto = {cv.itemcget(i, "text"): cv.bbox(i) for i in cv.find_withtag("rotulo_diana")
+             if "rotulo_centro" not in cv.gettags(i)}
+    centro = {cv.itemcget(i, "text"): cv.bbox(i) for i in cv.find_withtag("rotulo_centro")}
+    return junto, centro
+
+
+@pytest.mark.parametrize("posiciones, invalida, quien", [
+    ((5,), True, "la que mandó A y la que elige B"),          # 1 bit: coinciden en el anillo 1
+    ((5, 6), True, None),                                      # 2 bits: la elegida y la de A
+    ((6, 5, 3), False, None),                                  # 3 bits que forman otra válida
+])
+def test_los_rotulos_de_la_diana_quedan_dentro_del_lienzo_y_junto_a_su_palabra(
+        app, poner_trama, posiciones, invalida, quien):
+    pg = _abrir(app, poner_trama, posiciones)
+    app.transmision.poner_paso(7)
+    app.update()
+    cv, p = pg.cv, pg.pasos
+    ancho, alto = int(cv.cget("width")), int(cv.cget("height"))
+    d = A.diana(p)
+    assert (0 not in d.anillos) is invalida
+    junto, centro = _rotulos_de_la_diana(pg)
+    todos = {**junto, **centro}
+    for i in cv.find_withtag("rotulo_diana") + cv.find_withtag("recibida"):
+        x0, y0, x1, y1 = cv.bbox(i)
+        assert 0 <= x0 and x1 <= ancho and 0 <= y0 and y1 <= alto, cv.itemcget(i, "text")
+    fichas = [cv.bbox(i) for i in cv.find_withtag("ficha")]
+    for texto, caja in junto.items():                            # no pisan ninguna palabra
+        assert all(_hueco(caja, f) != (0, 0) for f in fichas), texto
+    esperados = {}
+    if d.mando.d:
+        esperados["la que mandó A"] = d.mando
+    if d.elige.d:
+        esperados["la que elige B"] = d.elige
+    if d.mando == d.elige and d.mando.d:
+        esperados = {"la que mandó A y la que elige B": d.mando}
+    assert set(junto) == set(esperados)
+    if quien:
+        assert set(junto) == {quien}
+    for texto, pt in esperados.items():                          # pegado a su palabra
+        ficha = cv.bbox(cv.find_withtag(f"palabra_{pt.dato}")[0])
+        gx, gy = _hueco(junto[texto], ficha)
+        assert gx <= 30 and gy <= 30, (texto, gx, gy)
+    if invalida:                                                 # sus 7 bits, al centro
+        assert "".join(map(str, p.recibida)) == cv.itemcget("palabra_recibida_texto", "text")
+        x0, y0, x1, y1 = cv.bbox("palabra_recibida")
+        assert abs((x0 + x1) / 2 - tab_hamming.X_DIANA) < 2 and abs(
+            (y0 + y1) / 2 - tab_hamming.Y_DIANA) < 2
+        assert cv.itemcget(cv.find_withtag("recibida")[0], "text") == "recibida"
+        assert not cv.find_withtag("centro") and not centro
+    else:                                                        # la del centro va debajo
+        assert cv.find_withtag("recibida") and "la que elige B" in centro

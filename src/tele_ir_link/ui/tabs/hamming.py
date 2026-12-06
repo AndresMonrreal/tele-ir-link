@@ -33,6 +33,8 @@ X_PALABRA, Y_PALABRA, CELDA = 86, 404, 44
 X_DIANA, Y_DIANA = 800, 224
 ANCHO_FICHA, ALTO_FICHA = 38, 18
 RADIO_MAX = 170
+RADIO_MIN = 68                # anillo más cercano al centro cuando la recibida no es válida
+ANCHO_RECIBIDA = 66           # la palabra recibida (7 bits) en el centro de la diana
 ALTO_ANIM = 474
 
 
@@ -323,25 +325,53 @@ class PestanaHamming(PaginaTrama):
             radios = {x: 76 + (RADIO_MAX - 76) * i / max(len(distancias) - 1, 1)
                       for i, x in enumerate(distancias)}
         else:
-            radios = {x: min(34, RADIO_MAX / max(distancias)) * x for x in distancias}
+            radios = {x: RADIO_MIN + (RADIO_MAX - RADIO_MIN) * i / max(len(distancias) - 1, 1)
+                      for i, x in enumerate(distancias)}
         for r in radios.values():
             cv.create_oval(cx - r, cy - r, cx + r, cy + r, outline=theme.REGLA, dash=(2, 3))
+        mando = d.mando
+        elige = d.elige if v.paso == A.PASOS else None
+        junto = elige is not None and elige.dato == mando.dato
+        con_rotulo = {dato: (color, texto)
+                      for dato, color, texto in self._rotulos_diana(d, mando, elige, junto)}
         sitios: dict[str, tuple[float, float]] = {}
-        ocupados: list[tuple[float, float]] = []
+        rotulos: dict[str, tuple[float, float, str]] = {}     # palabra -> (x, y, texto) del rótulo
+        ocupados: list[tuple[float, float]] = [] if 0 in d.anillos else [(cx, cy)]
+        fijas: list[tuple[float, float, float, float]] = [     # números de anillo y la recibida
+            (cx - 12, cy - r - 9, cx + 12, cy - r + 9) for dist, r in radios.items() if dist]
+        if 0 not in d.anillos:
+            fijas.append((cx - ANCHO_RECIBIDA / 2 - 3, cy - 13, cx + ANCHO_RECIBIDA / 2 + 3,
+                          cy + 36))
+        else:                                          # la palabra del centro y sus rótulos
+            fijas.append((cx - 62, cy - 14, cx + 62, cy + 62))
+        reservas: list[tuple[float, float, float, float]] = []    # los rótulos ya puestos
         for dist in distancias:
             r = radios[dist]
             hueco = math.degrees(math.asin(min(1, 32 / r)))       # sitio del número del anillo
             puntos = sorted(d.anillos[dist], key=lambda q: q.dato)
-            for i, pt in enumerate(puntos):
+            # primero las palabras con rótulo: sus rótulos se reservan antes de colocar las demás
+            for i in sorted(range(len(puntos)), key=lambda i: puntos[i].dato not in con_rotulo):
+                pt = puntos[i]
                 grados = -90 + hueco + (360 - 2 * hueco) * (i + 0.5 + 0.5 * (dist % 2)) / len(puntos)
                 for intento in range(60):                 # se corre por el anillo si pisa a otra
                     rad = math.radians(grados + 6 * intento)
                     x, y = cx + r * math.cos(rad), cy + r * math.sin(rad)
                     if all(abs(x - ox) > ANCHO_FICHA + 8 or abs(y - oy) > ALTO_FICHA + 8
-                           for ox, oy in ocupados):
+                           for ox, oy in ocupados) and not any(
+                            x - ANCHO_FICHA / 2 - 4 < c[2] and c[0] < x + ANCHO_FICHA / 2 + 4
+                            and y - ALTO_FICHA / 2 - 4 < c[3] and c[1] < y + ALTO_FICHA / 2 + 4
+                            for c in reservas):
                         break
                 sitios[pt.dato] = (x, y)
                 ocupados.append((x, y))
+                if pt.dato in con_rotulo:
+                    texto = self.escena.por_roles(con_rotulo[pt.dato][1])
+                    chips = [(ox - ANCHO_FICHA / 2 - 6, oy - ALTO_FICHA / 2 - 6,
+                              ox + ANCHO_FICHA / 2 + 6, oy + ALTO_FICHA / 2 + 6)
+                             for ox, oy in ocupados]
+                    rx, ry, caja = self._hueco_rotulo((x, y), texto, chips + fijas + reservas)
+                    reservas.append(caja)
+                    rotulos[pt.dato] = (rx, ry, texto)
         for pt in d.anillos.get(0, []):
             sitios[pt.dato] = (cx, cy)
         for dist, r in radios.items():                      # el número de cada anillo, arriba
@@ -352,69 +382,85 @@ class PestanaHamming(PaginaTrama):
                 fondo = cv.create_rectangle(caja[0] - 3, caja[1], caja[2] + 3, caja[3],
                                             fill=theme.PAPEL, outline="")
                 cv.tag_lower(fondo, t)
-        # las palabras que importan, con su rótulo y una guía hasta ellas
-        mando = d.mando
-        elige = d.elige if v.paso == A.PASOS else None
-        junto = elige is not None and elige.dato == mando.dato
-        arriba, abajo = 16, ALTO_ANIM - 52
-
-        def donde(pt: A.PuntoDiana) -> tuple[float, int]:
+        # los rótulos pegados a sus palabras (sus huecos ya estaban reservados)
+        for dato, (rx, ry, texto) in rotulos.items():
+            self._escribir(rx, ry, texto, anchor="center", font=self.f.cuerpo_medio,
+                           fill=con_rotulo[dato][0], tags=("rotulo_diana",))
+        for pt in (p for dist in sorted(d.anillos) for p in d.anillos[dist]):
             x, y = sitios[pt.dato]
-            return min(max(x, cx - 250), cx + 250), arriba if y < cy else abajo
-
-        marcas = []                       # (palabra, color, texto, x, y) de los rótulos con guía
-        centro: list[tuple[str, str]] = []   # los del centro van debajo de la palabra, sin guía
-        for pt, color, texto in ((mando, theme.DATOS, "la que mandó A"),
-                                 (d.elige if elige is not None else None, theme.ACK,
-                                  "la que elige B")):
-            if pt is None:
-                continue
-            if pt.d == 0:
-                centro.append((texto if not centro else "y " + texto, color))
-            else:
-                x, y = donde(pt)
-                if any(m[4] == y and abs(m[3] - x) < 190 for m in marcas):   # que no se pisen
-                    y = abajo if y == arriba else arriba
-                marcas.append((pt, color, texto, x, y))
-        if junto and mando.d:                       # la misma palabra: un solo rótulo
-            marcas = [(mando, theme.DATOS, "la que mandó A y la que elige B") + donde(mando)]
-        for pt, color, texto, tx, ty in marcas:
-            px, py = sitios[pt.dato]
-            cv.create_line(tx, ty + (9 if ty < cy else -9), px, py, fill=color, width=2,
-                           tags=("guia",))
-            self._escribir(tx, ty, texto, anchor="center", font=self.f.cuerpo_medio, fill=color,
-                           tags=("rotulo_diana",))
-        for n, (texto, color) in enumerate(centro):
-            self._escribir(cx, cy + 37 + 14 * n, texto, anchor="center", font=self.f.etiqueta_medio,
-                           fill=color, tags=("rotulo_diana",))
-        for dist in sorted(d.anillos):
-            for pt in d.anillos[dist]:
-                x, y = sitios[pt.dato]
-                if pt.mando:
-                    cv.create_rectangle(x - ANCHO_FICHA / 2 - 5, y - ALTO_FICHA / 2 - 5,
-                                        x + ANCHO_FICHA / 2 + 5, y + ALTO_FICHA / 2 + 5,
-                                        outline=theme.DATOS, width=3, tags=("mando",))
-                if pt.elige and v.paso == A.PASOS:
-                    cv.create_rectangle(x - ANCHO_FICHA / 2 - 2, y - ALTO_FICHA / 2 - 2,
-                                        x + ANCHO_FICHA / 2 + 2, y + ALTO_FICHA / 2 + 2,
-                                        outline=theme.ACK, width=3, tags=("elige",))
-                cv.create_rectangle(x - ANCHO_FICHA / 2, y - ALTO_FICHA / 2,
-                                    x + ANCHO_FICHA / 2, y + ALTO_FICHA / 2,
-                                    fill=theme.DATOS_SUAVE, outline=theme.REGLA, tags=("ficha",))
-                self._escribir(x, y, pt.dato, anchor="center", font=self.f.dato)
+            if pt.mando:
+                cv.create_rectangle(x - ANCHO_FICHA / 2 - 5, y - ALTO_FICHA / 2 - 5,
+                                    x + ANCHO_FICHA / 2 + 5, y + ALTO_FICHA / 2 + 5,
+                                    outline=theme.DATOS, width=3, tags=("mando",))
+            if pt.elige and v.paso == A.PASOS:
+                cv.create_rectangle(x - ANCHO_FICHA / 2 - 2, y - ALTO_FICHA / 2 - 2,
+                                    x + ANCHO_FICHA / 2 + 2, y + ALTO_FICHA / 2 + 2,
+                                    outline=theme.ACK, width=3, tags=("elige",))
+            cv.create_rectangle(x - ANCHO_FICHA / 2, y - ALTO_FICHA / 2,
+                                x + ANCHO_FICHA / 2, y + ALTO_FICHA / 2,
+                                fill=theme.DATOS_SUAVE, outline=theme.REGLA,
+                                tags=("ficha", f"palabra_{pt.dato}"))
+            self._escribir(x, y, pt.dato, anchor="center", font=self.f.dato)
         palabra = "".join(map(str, p.recibida))
         if 0 in d.anillos:                                  # lo que llegó es una palabra válida
             self._escribir(cx, cy + 22, "recibida", anchor="center", font=self.f.etiqueta,
                            fill=theme.ERROR if p.invertidas else theme.TINTA2,
                            tags=("recibida",))
-        else:
-            cv.create_oval(cx - 6, cy - 6, cx + 6, cy + 6, fill=theme.ERROR, outline=theme.PAPEL,
-                           width=2, tags=("centro",))
-            lx, ly = cx + 270, 44
-            cv.create_line(lx - 6, ly + 6, cx, cy, fill=theme.ERROR, dash=(3, 3), tags=("guia",))
-            self._escribir(lx, ly, f"recibida: {palabra}", anchor="e", font=self.f.dato,
+            en_centro = [(t, c) for pt, c, t in ((mando, theme.DATOS, "la que mandó A"),
+                                                 (elige, theme.ACK, "la que elige B"))
+                         if pt is not None and pt.d == 0]
+            for n, (texto, color) in enumerate(en_centro):
+                self._escribir(cx, cy + 37 + 14 * n, texto if not n else "y " + texto,
+                               anchor="center", font=self.f.etiqueta_medio, fill=color,
+                               tags=("rotulo_diana", "rotulo_centro"))
+        else:                                               # no lo es: sus 7 bits, al centro
+            cv.create_rectangle(cx - ANCHO_RECIBIDA / 2, cy - 11, cx + ANCHO_RECIBIDA / 2,
+                                cy + 11, fill=theme.ERROR_SUAVE, outline=theme.ERROR, width=2,
+                                tags=("palabra_recibida",))
+            self._escribir(cx, cy, palabra, anchor="center", font=self.f.dato,
+                           fill=theme.ERROR, tags=("palabra_recibida_texto",))
+            self._escribir(cx, cy + 24, "recibida", anchor="center", font=self.f.etiqueta_medio,
                            fill=theme.ERROR, tags=("recibida",))
         self._escribir(cx, ALTO_ANIM - 10, anchor="center",
                        texto="Centro: la palabra recibida. Anillos: las 16 palabras válidas "
                              "(sus 4 bits de datos) según su distancia en bits.",
                        font=self.f.etiqueta, fill=theme.TINTA2)
+
+    @staticmethod
+    def _rotulos_diana(d: A.Diana, mando: A.PuntoDiana, elige: A.PuntoDiana | None,
+                       junto: bool) -> list[tuple[str, str, str]]:
+        """(palabra, color, texto) de los rótulos que van pegados a una palabra de un anillo; los
+        de la palabra del centro (distancia 0) van aparte, debajo de «recibida»."""
+        if junto:
+            return [(mando.dato, theme.DATOS, "la que mandó A y la que elige B")] if mando.d else []
+        pares = ((mando, theme.DATOS, "la que mandó A"), (elige, theme.ACK, "la que elige B"))
+        return [(pt.dato, color, texto) for pt, color, texto in pares
+                if pt is not None and pt.d]
+
+    def _hueco_rotulo(self, sitio: tuple[float, float], texto: str,
+                      cajas: list[tuple[float, float, float, float]]
+                      ) -> tuple[float, float, tuple[float, float, float, float]]:
+        """El hueco libre más cercano a la palabra para su rótulo: sin pisar fichas, números de
+        anillo ni otros rótulos y sin salirse del lienzo. A igual distancia, arriba o abajo
+        antes que a un lado. Devuelve el centro del rótulo y su caja."""
+        x, y = sitio
+        ancho, alto = self.f.cuerpo_medio.measure(texto), 18
+        mitad_x, mitad_y = ANCHO_FICHA / 2 + 6, ALTO_FICHA / 2 + 6        # la ficha y su marco
+        mejor = None
+        for dy in range(-64, 65, 4):
+            for dx in range(-int(ancho / 2 + mitad_x + 70), int(ancho / 2 + mitad_x + 70) + 1, 6):
+                cx_, cy_ = x + dx, y + dy
+                caja = (cx_ - ancho / 2, cy_ - alto / 2, cx_ + ancho / 2, cy_ + alto / 2)
+                if (caja[0] < 6 or caja[2] > ANCHO - 6 or caja[1] < 2
+                        or caja[3] > ALTO_ANIM - 24
+                        or any(caja[0] < c[2] and c[0] < caja[2] and caja[1] < c[3]
+                               and c[1] < caja[3] for c in cajas)):
+                    continue
+                hueco_x = max(abs(dx) - ancho / 2 - mitad_x + 6, 0)
+                hueco_y = max(abs(dy) - alto / 2 - mitad_y + 6, 0)
+                costo = math.hypot(hueco_x, hueco_y) + 0.02 * abs(dx)
+                if mejor is None or costo < mejor[0]:
+                    mejor = (costo, cx_, cy_, caja)
+        if mejor is None:                                    # sin hueco: arriba, aunque pise
+            return x, y - 30, (x - ancho / 2, y - 39, x + ancho / 2, y - 21)
+        return mejor[1], mejor[2], mejor[3]
