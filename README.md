@@ -116,8 +116,9 @@ La ventana abre en Enlace.
   válida ningún círculo se enciende). A la derecha, una diana con la palabra recibida al centro y
   las 16 palabras válidas en anillos según su distancia, con «la que mandó A» y «la que elige B».
   Por defecto muestra el primer bloque con bits dañados; los demás dañados van en botones. Con la
-  reproducción corriendo el reloj espera en el evento mientras corren los pasos; al saltar de
-  evento se ve el resultado (paso 7). Con un método distinto de Hamming las k no viajan en la
+  reproducción corriendo el reloj espera mientras corren los pasos solo en las tramas de datos
+  que llegaron con bits dañados; en las demás (ACK, NAK, tramas sin daño) se ve el resultado y
+  sigue. Al saltar de evento se ve el resultado (paso 7). Con un método distinto de Hamming las k no viajan en la
   trama (se dibujan punteadas) y un botón cambia el método de la columna a Hamming; con Hamming,
   las k del bloque se subrayan en el CHECK de la tira.
 - **Comparar ARQ:** los tres modos con la misma transmisión y el mismo reloj; el carril del modo

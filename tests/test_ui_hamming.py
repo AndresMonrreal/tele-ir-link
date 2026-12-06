@@ -467,3 +467,35 @@ def test_con_la_reproduccion_corriendo_la_pestana_sigue_al_reloj_y_lo_detiene_7_
             break
     assert tr.k > k
     assert app.v_estado.get() in ("Transmitiendo", "Completo", "Completo, con errores")
+
+
+def test_la_rafaga_deja_3_bits_en_un_bloque_que_hamming_no_nota_y_ese_se_ve_primero(app):
+    from dataclasses import replace
+    from tele_ir_link.ui import casos
+    from tele_ir_link.ui import transmision as T
+    for metodo in ("crc", "hamming"):
+        tr = T.Transmision()
+        tr.regenerar(replace(app.columna.parametros(), caso=casos.RAFAGA, deteccion=metodo,
+                             ruido="sin ruido"))
+        k = 1 + next(i for i, e in enumerate(tr.eventos)
+                     if e.tipo.name == "DATOS" and e.seq == 1)
+        tr.ir_a(k)
+        e = tr.foco().escena
+        assert e.volteados == list(range(37, 45))
+        bloques = H.bloques_de(e.enviada, e.recibida, e.metodo)
+        malos = H.bloques_danados(bloques)
+        assert malos == [7, 8, 9]
+        b = bloques[H.bloque_por_defecto(bloques)]
+        assert b.indice == 7 and b.pasos.invertidas == (3, 5, 6)
+        assert b.pasos.posicion == 0 and b.pasos.estado == "no lo nota"
+    app.transmision.cargar(tr.resultado, replace(app.columna.parametros(), caso=casos.RAFAGA,
+                                                 deteccion="hamming"))
+    app.transmision.ir_a(k)
+    app.seleccionar("Hamming")
+    app.update()
+    pg = app.hamming
+    assert "Bloque 8 de 30" in pg.v_origen.get()
+    app.transmision.poner_paso(5)
+    app.update()
+    assert all(pg.cv.itemcget(f"circulo_{c}", "outline") == theme.ACK for c in A.CIRCULOS)
+    assert "otra palabra válida" in A.vista(pg.pasos, 7).texto

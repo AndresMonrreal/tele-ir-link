@@ -327,11 +327,13 @@ class Transmision:
             self._avisar(PASO)
 
     def _hay_pasos(self) -> bool:
-        """El evento actual deja a B una trama que Hamming puede analizar."""
+        """El evento actual es una trama de datos que llegó con bits dañados y Hamming puede
+        analizar. Las demás (ACK, NAK, tramas sin daño) muestran el resultado y el reloj sigue."""
         if not self.pasos_activos or self.k == 0:
             return False
         foco = self.foco()
-        if foco is None or foco.indice != self.k - 1 or foco.escena.recibida is None:
+        if (foco is None or foco.indice != self.k - 1 or foco.evento.tipo is not TipoEvento.DATOS
+                or not foco.escena.volteados):
             return False
         e = foco.escena
         return bool(H.bloques_de(e.enviada, e.recibida, e.metodo))

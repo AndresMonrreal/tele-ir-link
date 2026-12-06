@@ -339,12 +339,28 @@ def test_el_reloj_espera_en_cada_evento_con_bytes_mientras_corren_los_7_pasos():
     tr = _con_pasos()
     tr.repetir()
     paradas = _correr(tr)
-    llegadas = [k for k, e in enumerate(tr.eventos, 1)
-                if e.enviada is not None and e.recibida is not None]
-    assert [k for k, _, _ in paradas] == llegadas
+    danadas = [k for k, e in enumerate(tr.eventos, 1)
+               if e.tipo is TipoEvento.DATOS and e.recibida not in (None, e.enviada)]
+    assert danadas and [k for k, _, _ in paradas] == danadas
     assert all(pasos == [1, 2, 3, 4, 5, 6, 7] for _, _, pasos in paradas)
     assert all(t == tr.eventos[k - 1].t for k, t, _ in paradas)      # el reloj se quedó ahí
     assert not tr.reproduciendo and tr.terminada and not tr.retenido
+
+
+def test_solo_las_tramas_de_datos_danadas_detienen_el_reloj():
+    # sin daño no hay ninguna parada, aunque haya datos, ACK y NAK que sí llegaron
+    tr = _con_pasos(casos.SIN_ERRORES)
+    tr.repetir()
+    assert _correr(tr) == [] and tr.terminada
+    assert any(e.tipo is TipoEvento.ACK for e in tr.eventos)
+    # con una trama dañada: se detiene en ella y no en los ACK, NAK ni reenvíos que llegan bien
+    tr = _con_pasos(casos.UN_BIT, metodo="crc")
+    tr.repetir()
+    paradas = _correr(tr)
+    tipos = {tr.eventos[k - 1].tipo for k, _, _ in paradas}
+    assert tipos == {TipoEvento.DATOS} and all(
+        tr.eventos[k - 1].recibida != tr.eventos[k - 1].enviada for k, _, _ in paradas)
+    assert any(e.tipo in (TipoEvento.ACK, TipoEvento.NAK) for e in tr.eventos)
 
 
 def test_sin_la_pestana_hamming_el_reloj_no_espera():
@@ -373,7 +389,8 @@ def test_los_pasos_corren_a_su_ritmo_y_la_pausa_los_congela():
 
 def test_saltar_de_evento_muestra_el_resultado_y_play_vuelve_a_ver_los_pasos():
     tr = _con_pasos()
-    k = next(i for i, e in enumerate(tr.eventos, 1) if e.recibida is not None)
+    k = next(i for i, e in enumerate(tr.eventos, 1)
+             if e.tipo is TipoEvento.DATOS and e.recibida not in (None, e.enviada))
     tr.repetir()
     tr.ir_a(k)
     assert tr.paso == 7 and not tr.retenido and not tr.reproduciendo
