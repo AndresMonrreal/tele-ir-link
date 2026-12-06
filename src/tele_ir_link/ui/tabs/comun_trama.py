@@ -40,6 +40,7 @@ class PaginaTrama(PaginaDesplazable):
         self.tr = transmision
         self.foco: Foco | None = None
         self.marcados: tuple[int, ...] = ()          # bytes que se subrayan en la tira común
+        self.marcados_bits: tuple[int, ...] = ()     # bits sueltos que también se subrayan
         self.al_marcar = lambda: None                # lo pone la ventana
         self._clave: object = ()                     # qué transmisión está dibujada
         w = self.interior
@@ -94,7 +95,7 @@ class PaginaTrama(PaginaDesplazable):
         self.v_titulo.set(titulo)
         self.v_sub.set("")
         self.v_sin.set(texto)
-        self.marcados = ()
+        self.marcados, self.marcados_bits = (), ()
         self._mostrar_cuerpo(False)
         self.vaciar()
         self.ajustar_alto()

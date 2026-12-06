@@ -1,129 +1,158 @@
-"""Pestaña "Hamming": corrección hacia adelante con Hamming (7,4), paso a paso.
+"""Pestaña "Hamming": la corrección hacia adelante de un bloque de la trama en foco, animada.
 
-Solo dibuja. Las sumas, los bloques y los casos de error salen de ui/hamming_pasos.py.
+Solo dibuja. Los pasos y su texto salen de ui/hamming_anim.py; el reloj compartido (que espera
+en el evento mientras corren los 7 pasos) es el de ui/transmision.py.
 """
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
-from tkinter import ttk
+from collections.abc import Callable
 
-from tele_ir_link.ui import errores, theme
+from tele_ir_link.ui import hamming_anim as A
 from tele_ir_link.ui import hamming_pasos as H
+from tele_ir_link.ui import theme
 from tele_ir_link.ui.tabs.comun_trama import PaginaTrama, de_la_trama, la_trama
 from tele_ir_link.ui.transmision import Transmision
 
-ALTO_PAGINA = 1300            # se ajusta al contenido cada vez que se dibuja
+ALTO_PAGINA = 760
 ANCHO = 1093
-CELDA = 46
-ALTO_CELDA = 24
-X_CELDAS = 120                # desde el borde de cada mitad
-X_RECEPTOR = 560
-ESTADOS = {"sin error": ("Sin error", theme.ACK), "corrige": ("Corrige bien", theme.ACK),
-           "corrige mal": ("Corrige mal", theme.ERROR),
-           "no lo nota": ("No lo nota", theme.ERROR)}
+MAX_DANADOS = 8               # botones de bloques dañados; el resto se recorre con ◀ ▶
 
+# --- diagrama de Venn (x, y dentro del lienzo)
+R = 100
+CENTROS = {"k3": (240, 130), "k1": (170, 245), "k2": (310, 245)}
+ANCLAS = {"b4": (240, 207), "b3": (320, 165), "b2": (160, 165), "b1": (240, 282),
+          "k1": (118, 282), "k2": (362, 282), "k3": (240, 62)}
+NOMBRES_CIRCULO = {"k3": (240, 16), "k1": (110, 360), "k2": (370, 360)}
+ANCHO_F, ALTO_F = 46, 46
+X_PALABRA, Y_PALABRA, CELDA = 86, 404, 44
 
-def _lista_bytes(indices: list[int]) -> str:
-    nums = [str(i + 1) for i in indices]
-    if len(nums) == 1:
-        return f"byte {nums[0]}"
-    return "bytes " + ", ".join(nums[:-1]) + " y " + nums[-1]
-
-
-def _binario(bits: tuple[int, ...]) -> str:
-    return "".join(map(str, bits))
+# --- diana (centro y separación de los anillos)
+X_DIANA, Y_DIANA = 800, 224
+ANCHO_FICHA, ALTO_FICHA = 38, 18
+RADIO_MAX = 170
+ALTO_ANIM = 474
 
 
 class PestanaHamming(PaginaTrama):
     nombre_pestana = "Hamming"
 
-    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes,
-                 transmision: Transmision) -> None:
+    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes, transmision: Transmision,
+                 usar_hamming: Callable[[], None]) -> None:
         super().__init__(master, fuentes, transmision, ALTO_PAGINA)
-        self.bloque: int | None = None           # None: el primero con error
+        self.bloque: int | None = None           # None: el primero con bits dañados
         self.bloques: list[H.Bloque] = []
         self.pasos: H.Pasos | None = None
+        self._pintado: object = None             # (paso, bloque, trama) que está en el lienzo
         w = self.cuerpo
 
-        # --- cálculo
-        self._seccion(w, "Cálculo con la notación de clase").pack(fill="x", pady=(6, 6))
+        # --- bloque
         fila = tk.Frame(w, bg=theme.PAPEL)
-        fila.pack(fill="x")
-        tk.Label(fila, text="Bloque", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL).pack(side="left", padx=(0, 8))
-        self.v_bloque = tk.StringVar()
-        self.combo = ttk.Combobox(fila, textvariable=self.v_bloque, state="readonly",
-                                  font=self.f.cuerpo, width=60)
-        self.combo.pack(side="left")
-        self.combo.bind("<<ComboboxSelected>>", self._al_elegir)
-        self.rueda_a_la_pagina(self.combo)
-        self.v_origen = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(8, 0))
-        self.v_nota = self._texto(w, theme.TINTA2, self.f.etiqueta)
-        self.calculo = self._lienzo(w, 400)
+        fila.pack(fill="x", pady=(8, 0))
+        self.b_bloque_ant = self._boton(fila, "◀", lambda: self._otro_bloque(-1))
+        self.b_bloque_ant.pack(side="left")
+        self.v_origen = tk.StringVar()
+        tk.Label(fila, textvariable=self.v_origen, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL).pack(side="left", padx=10)
+        self.b_bloque_sig = self._boton(fila, "▶", lambda: self._otro_bloque(1))
+        self.b_bloque_sig.pack(side="left")
+        self.fila_danados = tk.Frame(fila, bg=theme.PAPEL)
+        self.fila_danados.pack(side="left", padx=(26, 0))
 
-        # --- distancia
-        self._seccion(w, "Distancia de Hamming").pack(fill="x", pady=(20, 6))
+        # --- pasos
         fila = tk.Frame(w, bg=theme.PAPEL)
-        fila.pack(fill="x")
-        self.v_ham_titulo = tk.StringVar()
-        tk.Label(fila, textvariable=self.v_ham_titulo, font=self.f.cuerpo_medio,
-                 fg=theme.TINTA, bg=theme.PAPEL).pack(side="left")
-        self.insignia_ham = tk.Label(fila, text="Pendiente", font=self.f.etiqueta_medio,
-                                     fg=theme.TINTA2, bg=theme.RESALTADOR, padx=6)
-        self.v_ham = self._texto(w, theme.TINTA2, self.f.cuerpo)
+        fila.pack(fill="x", pady=(10, 0))
+        self.b_paso_ant = self._boton(fila, "◀", lambda: self._ir_paso(self.tr.paso - 1))
+        self.b_paso_ant.pack(side="left")
+        self.v_paso = tk.StringVar()
+        tk.Label(fila, textvariable=self.v_paso, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL, width=11).pack(side="left", padx=4)
+        self.b_paso_sig = self._boton(fila, "▶", lambda: self._ir_paso(self.tr.paso + 1))
+        self.b_paso_sig.pack(side="left", padx=(0, 14))
+        self.chips: list[tk.Label] = []
+        for n, nombre in enumerate(A.NOMBRES, 1):
+            chip = tk.Label(fila, text=f"{n} {nombre}", font=self.f.etiqueta, padx=8, pady=3,
+                            cursor="hand2")
+            chip.bind("<Button-1>", lambda _e, n=n: self._ir_paso(n))
+            chip.pack(side="left", padx=(0, 4))
+            self.chips.append(chip)
 
-        self.v_minima_titulo = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(14, 0))
-        self.palabras = self._lienzo(w, 96)
-        self.v_minima = self._texto(w, theme.TINTA, self.f.cuerpo)
+        # --- una línea de texto por paso
+        self.v_linea = tk.StringVar()
+        tk.Label(w, textvariable=self.v_linea, font=self.f.cuerpo, fg=theme.TINTA,
+                 bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO).pack(
+            fill="x", pady=(10, 0))
+        # --- con otro método las k no viajan
+        self.fila_fija = tk.Frame(w, bg=theme.PAPEL)
+        self.v_fija = tk.StringVar()
+        tk.Label(self.fila_fija, textvariable=self.v_fija, font=self.f.etiqueta, fg=theme.TINTA2,
+                 bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO - 150).pack(
+            side="left")
+        self.b_usar = self._boton(self.fila_fija, "Usar Hamming", usar_hamming)
+        self.b_usar.pack(side="left", padx=(12, 0))
 
-        self._seccion(w, "Con 1, 2 y 3 bits dañados en la misma palabra").pack(
-            fill="x", pady=(20, 6))
-        self.casos = self._lienzo(w, 140)
-        self.v_conclusion = self._texto(w, theme.TINTA, self.f.cuerpo, pady=(8, 0))
+        self.cv = tk.Canvas(w, width=ANCHO, height=ALTO_ANIM, bg=theme.PAPEL,
+                            highlightthickness=0)
+        self.cv.pack(anchor="w", pady=(8, 0))
 
     # ------------------------------------------------------------------ piezas
-    def _seccion(self, master: tk.Misc, texto: str) -> tk.Label:
-        return tk.Label(master, text=texto, font=self.f.titulo, fg=theme.TINTA, bg=theme.PAPEL,
-                        anchor="w")
+    def _boton(self, master: tk.Misc, texto: str, comando: Callable[[], None]) -> tk.Button:
+        return tk.Button(master, text=texto, command=comando, font=self.f.cuerpo_medio,
+                         bg=theme.PANEL, fg=theme.TINTA, activebackground=theme.REGLA_SUAVE,
+                         relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+                         disabledforeground=theme.REGLA)
 
-    def _texto(self, master: tk.Misc, color: str, fuente, pady=(2, 0)) -> tk.StringVar:
-        var = tk.StringVar()
-        tk.Label(master, textvariable=var, font=fuente, fg=color, bg=theme.PAPEL,
-                 justify="left", anchor="w", wraplength=ANCHO).pack(fill="x", pady=pady)
-        return var
-
-    def _lienzo(self, master: tk.Misc, alto: int) -> tk.Canvas:
-        cv = tk.Canvas(master, width=ANCHO, height=alto, bg=theme.PAPEL, highlightthickness=0)
-        cv.pack(anchor="w", pady=(6, 0))
-        return cv
-
-    def _escribir(self, cv: tk.Canvas, x: float, y: float, texto: str, **kw) -> int:
+    def _escribir(self, x: float, y: float, texto: str, **kw) -> int:
         texto = self.escena.por_roles(texto)
         kw.setdefault("anchor", "w")
         kw.setdefault("fill", theme.TINTA)
         kw.setdefault("font", self.f.cuerpo)
-        return cv.create_text(x, y, text=texto, **kw)
+        return self.cv.create_text(x, y, text=texto, **kw)
+
+    @staticmethod
+    def _habilitar(boton: tk.Button, si: bool) -> None:
+        boton.configure(state="normal" if si else "disabled", cursor="hand2" if si else "arrow")
 
     # ------------------------------------------------------------------ controles
-    def _al_elegir(self, _e: object = None) -> None:
-        self.combo.selection_clear()
-        self.bloque = self.combo.current()
-        self._redibujar()
+    def _limite(self) -> int:
+        """Antes del primer evento la palabra todavía no llega a B: solo los 3 primeros pasos."""
+        return 3 if self.tr.k == 0 else A.PASOS
 
-    def _redibujar(self) -> None:
-        if self.escena is not None and self.escena.recibida is not None:
+    def _paso(self) -> int:
+        return min(self.tr.paso, self._limite())
+
+    def _ir_paso(self, n: int) -> None:
+        self.tr.poner_paso(min(n, self._limite()))
+
+    def _otro_bloque(self, delta: int) -> None:
+        if self.bloques and self.bloque is not None:
+            self._elegir(self.bloque + delta)
+
+    def _elegir(self, i: int) -> None:
+        if self.bloques and 0 <= i < len(self.bloques):
+            self.bloque = i
             self.dibujar(False)
 
     # ------------------------------------------------------------------ dibujo
     def vaciar(self) -> None:
-        for var in (self.v_bloque, self.v_origen, self.v_nota, self.v_ham_titulo, self.v_ham,
-                    self.v_minima_titulo, self.v_minima, self.v_conclusion):
+        for var in (self.v_origen, self.v_paso, self.v_linea, self.v_fija):
             var.set("")
-        self.insignia_ham.pack_forget()
-        for cv in (self.calculo, self.palabras, self.casos):
-            cv.delete("all")
-        self.bloques, self.pasos = [], None
+        self.cv.delete("all")
+        self.fila_fija.pack_forget()
+        for hijo in self.fila_danados.winfo_children():
+            hijo.destroy()
+        self.bloques, self.pasos, self._pintado = [], None, None
+
+    def al_avanzar(self) -> None:
+        """Cambió el paso (o el reloj) dentro de la misma trama: se redibuja solo si hace falta."""
+        if self.pasos is not None and self._pintado != self._clave_pintada():
+            self._pintar()
+
+    def _clave_pintada(self) -> object:
+        return (self._paso(), self.bloque, self.tr.generacion,
+                None if self.foco is None else self.foco.indice)
 
     def dibujar(self, nuevo: bool) -> None:
         e = self.escena
@@ -131,228 +160,261 @@ class PestanaHamming(PaginaTrama):
             self.bloque = None
         self.v_titulo.set(f"Hamming en {la_trama(e)}")
         self.v_sub.set(f"Corrección hacia adelante: {e.destino} repara sin pedir reenvío")
-        self._elegir_bloque()
-        self._dibujar_calculo()
-        self._dibujar_distancia()
-        self._dibujar_casos()
+        self.bloques = H.bloques_de(e.enviada, e.recibida, e.metodo)
+        self._botones_danados()
+        if not self.bloques:
+            self.bloque, self.pasos, self._pintado = None, None, None
+            self.marcados, self.marcados_bits = (), ()
+            self.v_origen.set("")
+            self.v_paso.set("")
+            self.v_linea.set("Esta trama no se puede analizar con Hamming (7,4): el relleno "
+                             "del CHECK no es válido.")
+            self.fila_fija.pack_forget()
+            self.cv.delete("all")
+            for b in (self.b_bloque_ant, self.b_bloque_sig, self.b_paso_ant, self.b_paso_sig):
+                self._habilitar(b, False)
+            self.ajustar_alto()
+            self.al_marcar()
+            return
+        if self.bloque is None or not 0 <= self.bloque < len(self.bloques):
+            self.bloque = H.bloque_por_defecto(self.bloques)
+        actual = self.bloques[self.bloque]
+        self.pasos = actual.pasos
+        self.marcados = (actual.byte,)
+        self.marcados_bits = H.bits_k_en_check(e.enviada, e.metodo, actual.indice)
+        self.v_origen.set(f"Bloque {actual.indice + 1} de {len(self.bloques)} · nibble "
+                          f"{'alto' if actual.alto else 'bajo'} del byte {actual.byte + 1} "
+                          f"({actual.nombre}) {de_la_trama(e)}")
+        self._habilitar(self.b_bloque_ant, actual.indice > 0)
+        self._habilitar(self.b_bloque_sig, actual.indice < len(self.bloques) - 1)
+        self._botones_danados()
+        if e.metodo == "hamming":
+            self.fila_fija.pack_forget()
+        else:
+            self.v_fija.set(e.por_roles(
+                "El método en uso no es Hamming: las k no viajan en la trama (se dibujan "
+                "punteadas) y aquí se supone que A las calculó y llegaron intactas."))
+            self.fila_fija.pack(fill="x", pady=(4, 0), before=self.cv)
+        self._pintar()
         self.ajustar_alto()
         self.al_marcar()
 
-    def _elegir_bloque(self) -> None:
-        e = self.escena
-        self.bloques = H.bloques_de(e.enviada, e.recibida, e.metodo)
-        self.combo.configure(values=[b.rotulo() for b in self.bloques])
-        actual = None
-        if self.bloques:
-            i = self.bloque
-            if i is None or not 0 <= i < len(self.bloques):
-                i = H.bloque_por_defecto(self.bloques)
-            actual = self.bloques[i]
-        self.marcados = () if actual is None else (actual.byte,)
-        if actual is None:
-            self.pasos = None
-            self.v_bloque.set("")
-            self.v_origen.set("Esta trama no se puede analizar con Hamming (7,4): el "
-                              "relleno del CHECK no es válido.")
-            self.v_nota.set("")
-            return
-        self.pasos = actual.pasos
-        self.combo.current(actual.indice)
-        self.v_origen.set(
-            f"Bloque {actual.indice + 1} de {len(self.bloques)}: nibble "
-            f"{'alto' if actual.alto else 'bajo'} del byte {actual.byte + 1} "
-            f"({actual.nombre}) {de_la_trama(e)}, subrayado en la tira")
-        if e.metodo == "hamming":
-            self.v_nota.set("La simulación usa Hamming: las k viajan en el CHECK "
-                            "(k3 k2 k1 de cada nibble) y también se pueden dañar.")
-        else:
-            self.v_nota.set(e.por_roles(
-                "El método en uso no es Hamming: aquí se supone que A calculó las k y "
-                "llegaron intactas. Para que viajen en la trama, elige Hamming en el campo "
-                "Detección de la columna."))
-
-    def _celdas(self, cv: tk.Canvas, x: float, y: float, bits: tuple, rojas: tuple = (),
-                verdes: tuple = ()) -> None:
-        """Una fila de 7 celdas; ``rojas`` y ``verdes`` son posiciones (1 a 7)."""
-        for i, (pos, bit) in enumerate(zip(H.POSICIONES, bits)):
-            xa = x + i * CELDA
-            fondo = theme.ERROR if pos in rojas else theme.ACK if pos in verdes else (
-                theme.DATOS_SUAVE if H.ETIQUETAS[i].startswith("k") else theme.PANEL)
-            cv.create_rectangle(xa, y, xa + CELDA - 3, y + ALTO_CELDA, fill=fondo,
-                                outline=theme.REGLA)
-            self._escribir(cv, xa + CELDA / 2 - 1, y + ALTO_CELDA / 2,
-                           "" if bit is None else str(bit), anchor="center", font=self.f.dato,
-                           fill=theme.PAPEL if pos in rojas or pos in verdes else theme.TINTA)
-
-    def _encabezado_palabra(self, cv: tk.Canvas, x: float, titulo: str) -> None:
-        self._escribir(cv, x, 9, titulo, font=self.f.cuerpo_medio)
-        filas = (("Posición", [str(p) for p in H.POSICIONES], theme.TINTA2, self.f.etiqueta),
-                 ("En binario", [f"{p:03b}" for p in H.POSICIONES], theme.TINTA2,
-                  self.f.etiqueta),
-                 ("Bit", list(H.ETIQUETAS), theme.TINTA, self.f.cuerpo_medio))
-        for n, (nombre, valores, color, fuente) in enumerate(filas):
-            y = 32 + 18 * n
-            self._escribir(cv, x, y, nombre, fill=theme.TINTA2, font=self.f.etiqueta)
-            for i, valor in enumerate(valores):
-                self._escribir(cv, x + X_CELDAS + i * CELDA + CELDA / 2 - 1, y, valor,
-                               anchor="center", fill=color, font=fuente)
-
-    def _dibujar_calculo(self) -> None:
-        cv, p = self.calculo, self.pasos
-        cv.delete("all")
-        if p is None:
-            cv.configure(height=10)
-            return
-        cv.configure(height=404)
-        x_a, x_b = 0, X_RECEPTOR
-
-        # --- emisor
-        self._encabezado_palabra(cv, x_a, "Emisor (A)")
-        solo_datos = tuple(b if n.startswith("b") else None
-                           for n, b in zip(H.ETIQUETAS, p.enviada))
-        self._escribir(cv, x_a, 96, "Datos", font=self.f.etiqueta, fill=theme.TINTA2)
-        self._celdas(cv, x_a + X_CELDAS, 84, solo_datos)
-        for n, suma in enumerate(p.emisor):
-            self._escribir(cv, x_a, 128 + 21 * n, suma.texto(), tags=("suma_a",))
-        self._escribir(cv, x_a, 206, "Palabra armada", font=self.f.etiqueta_medio)
-        self._celdas(cv, x_a + X_CELDAS, 194, p.enviada)
-        self._escribir(
-            cv, x_a, 234, anchor="nw", width=450, fill=theme.TINTA2, font=self.f.etiqueta,
-            texto="k1 revisa las posiciones cuyo número en binario tiene 1 a la derecha "
-                  "(1, 3, 5, 7); k2, en medio (2, 3, 6, 7); k3, a la izquierda (4, 5, 6, 7). "
-                  "Por eso, al comparar, el resultado en binario es directamente la posición "
-                  "dañada.")
-
-        # --- receptor
-        self._encabezado_palabra(cv, x_b, "Receptor (B)")
-        self._escribir(cv, x_b, 96, "Llega", font=self.f.etiqueta_medio)
-        self._celdas(cv, x_b + X_CELDAS, 84, p.recibida, rojas=p.invertidas)
-        for n, suma in enumerate(p.receptor):
-            self._escribir(cv, x_b, 128 + 21 * n, suma.texto(prima=True), tags=("suma_b",))
-
-        columnas = [x_b + X_CELDAS + i * CELDA + CELDA / 2 for i in range(3)]
-        for x, nombre in zip(columnas, H.CONSTANTES):
-            self._escribir(cv, x, 192, nombre, anchor="center", font=self.f.cuerpo_medio)
-        for y, nombre, valores in ((212, "k que llegaron", p.k), (232, "k' de B", p.k_prima),
-                                   (258, "k ⊕ k'", p.xor)):
-            self._escribir(cv, x_b, y, nombre, font=self.f.etiqueta, fill=theme.TINTA2)
-            if y == 258:
-                cv.create_line(x_b, 245, columnas[-1] + 20, 245, fill=theme.TINTA)
-                cv.create_rectangle(columnas[0] - 18, y - 11, columnas[-1] + 18, y + 11,
-                                    fill=theme.RESALTADOR, outline="")
-            for x, valor in zip(columnas, valores):
-                self._escribir(cv, x, y, str(valor), anchor="center", font=self.f.dato,
-                               tags=("xor",) if y == 258 else ())
-        pos = p.posicion
-        if pos:
-            lectura = (f"{_binario(p.xor)} en binario = {pos}: B toma como dañada la posición "
-                       f"{pos} ({H.ETIQUETAS[H.POSICIONES.index(pos)]}) y la invierte.")
-        else:
-            lectura = "000: para B no hay error; no cambia nada."
-        self._escribir(cv, x_b, 288, lectura, tags=("lectura",))
-        self._escribir(cv, x_b, 320, "Corregida", font=self.f.etiqueta_medio)
-        bien = p.corregida == p.enviada
-        marca = (pos,) if pos else ()
-        self._celdas(cv, x_b + X_CELDAS, 308, p.corregida,
-                     verdes=marca if bien else (), rojas=() if bien else tuple(
-                         H.POSICIONES[i] for i, (a, b)
-                         in enumerate(zip(p.enviada, p.corregida)) if a != b))
-        self._escribir(cv, x_b, 352, f"B entrega {p.dato(p.corregida)}; A mandó "
-                                     f"{p.dato(p.enviada)}.", tags=("entrega",))
-        texto, color = {
-            "sin error": ("Llegó sin error.", theme.ACK),
-            "corrige": ("1 bit dañado: Hamming lo corrige, sin reenvío.", theme.ACK),
-            "corrige mal": (f"{p.distancia} bits dañados: el XOR señala otra posición y la "
-                            "corrección sale mal, sin aviso.", theme.ERROR),
-            "no lo nota": (f"{p.distancia} bits dañados forman otra palabra válida: B no "
-                           "nota nada.", theme.ERROR)}[p.estado]
-        self._escribir(cv, x_b, 380, texto, fill=color, font=self.f.cuerpo_medio,
-                       tags=("veredicto",))
-
-    def _dibujar_distancia(self) -> None:
-        e, p = self.escena, self.pasos
-        malos = e.bytes_danados
-        donde = f" los {_lista_bytes(malos)}" if len(malos) > 1 else \
-            (f" el {_lista_bytes(malos)}" if malos else " la trama")
-        distancia = errores.distancia_hamming(e.enviada, e.recibida)
-        titulo = "Entre la trama enviada y la recibida:"
-        if distancia is None:            # hamming.py sin distancia_hamming
-            self.v_ham_titulo.set(titulo)
-            self.insignia_ham.pack(side="left", padx=(8, 0))
-            self.v_ham.set("Falta distancia_hamming(a, b) en hamming.py. Sería el número de "
-                           f"posiciones de bit en las que difieren{donde}.")
-        else:
-            self.v_ham_titulo.set(f"{titulo} {distancia} bit{'s' if distancia != 1 else ''}.")
-            self.insignia_ham.pack_forget()
-            texto = "Es el número de posiciones de bit en las que difieren."
-            if malos:
-                texto += f" {'Cambiaron' if len(malos) > 1 else 'Cambió'}{donde}."
+    def _botones_danados(self) -> None:
+        for hijo in self.fila_danados.winfo_children():
+            hijo.destroy()
+        malos = H.bloques_danados(self.bloques)
+        if not malos:
             if self.bloques:
-                texto += " " + H.balance(self.bloques)
-            self.v_ham.set(texto)
-
-        cv = self.palabras
-        cv.delete("all")
-        if p is None:
-            self.v_minima_titulo.set("")
-            self.v_minima.set("")
+                tk.Label(self.fila_danados, text="Ningún bloque de esta trama llegó dañado.",
+                         font=self.f.etiqueta, fg=theme.TINTA2, bg=theme.PAPEL).pack(side="left")
             return
-        base = p.enviada
-        minima = errores.distancia_minima()
-        self.v_minima_titulo.set(
-            "Por qué la distancia mínima del código es "
-            f"{3 if minima is None else minima}: las 16 palabras válidas y cuántos bits las "
-            f"separan de la enviada ({_binario(base)})")
-        cuenta: dict[int, int] = {}
-        for n, (dato, palabra) in enumerate(H.palabras()):
-            d = H.distancia(base, palabra)
-            cuenta[d] = cuenta.get(d, 0) + 1
-            columna, fila = divmod(n, 4)
-            x, y = columna * 270, fila * 22 + 12
-            if d in (0, 3):
-                cv.create_rectangle(x, y - 10, x + 230, y + 10, outline="",
-                                    fill=theme.DATOS_SUAVE if d == 0 else theme.RESALTADOR)
-            self._escribir(cv, x + 6, y, f"{dato} → {_binario(palabra)}", font=self.f.dato)
-            self._escribir(cv, x + 224, y, "enviada" if d == 0 else f"a {d} bits",
-                           anchor="e", font=self.f.etiqueta, tags=(f"d{d}",))
-        reparto = ", ".join(f"{n} a {d}" for d, n in sorted(cuenta.items()) if d)
-        self.v_minima.set(
-            f"Desde la enviada hay: {reparto}. Ninguna está a 1 ni a 2 bits, y pasa igual "
-            "desde cualquiera de las 16: para convertir una palabra válida en otra hay que "
-            "dañar al menos 3 bits.")
+        tk.Label(self.fila_danados, text="Bloques con bits dañados", font=self.f.etiqueta,
+                 fg=theme.TINTA2, bg=theme.PAPEL).pack(side="left", padx=(0, 8))
+        for i in malos[:MAX_DANADOS]:
+            boton = self._boton(self.fila_danados, str(i + 1), lambda i=i: self._elegir(i))
+            if i == self.bloque:
+                boton.configure(bg=theme.TINTA, fg=theme.PAPEL, activebackground=theme.TINTA2,
+                                activeforeground=theme.PAPEL)
+            boton.pack(side="left", padx=(0, 4))
+        if len(malos) > MAX_DANADOS:
+            tk.Label(self.fila_danados, text=f"y {len(malos) - MAX_DANADOS} más (◀ ▶)",
+                     font=self.f.etiqueta, fg=theme.TINTA2, bg=theme.PAPEL).pack(side="left")
 
-    def _dibujar_casos(self) -> None:
+    def _pintar(self) -> None:
         p = self.pasos
-        cv = self.casos
-        cv.delete("all")
         if p is None:
-            self.v_conclusion.set("")
             return
-        nibble = int(p.dato(p.enviada), 2)
-        casos = H.casos_de_error(nibble)
-        x_llega, x_xor, x_entrega, x_fin = 190, 560, 700, 850
-        for x, texto in ((0, f"Enviada {_binario(p.enviada)}"), (x_llega, "Llega"),
-                         (x_xor, "k ⊕ k'"), (x_entrega, "B entrega"), (x_fin, "Resultado")):
-            self._escribir(cv, x, 11, texto, fill=theme.TINTA2, font=self.f.etiqueta)
-        cv.create_line(0, 22, ANCHO, 22, fill=theme.TINTA)
-        for n, caso in enumerate(casos):
-            y = 28 + 34 * n
-            medio = y + ALTO_CELDA / 2
-            danados = ", ".join(str(q) for q in sorted(caso.invertidas, reverse=True))
-            self._escribir(cv, 0, medio, f"{n + 1} bit{'s' if n else ''} "
-                                         f"(posici{'ones' if n else 'ón'} {danados})")
-            self._celdas(cv, x_llega, y, caso.recibida, rojas=caso.invertidas)
-            self._escribir(cv, x_xor, medio, _binario(caso.xor), font=self.f.dato)
-            self._escribir(cv, x_entrega, medio, caso.dato(caso.corregida), font=self.f.dato)
-            texto, color = ESTADOS[caso.estado]
-            self._escribir(cv, x_fin, medio, texto, fill=color, font=self.f.cuerpo_medio,
-                           tags=("resultado",))
-            cv.create_line(0, y + 29, ANCHO, y + 29, fill=theme.REGLA)
-        ciegas, total = H.combinaciones_de_tres(nibble)
-        self.v_conclusion.set(
-            "Con 1 error, lo que llega queda a 1 bit de la enviada y a 2 o más de las demás: "
-            "se corrige. Con 2, queda a 1 bit de otra palabra válida y B corrige hacia esa. "
-            f"Con 3 puede ser exactamente otra palabra: {ciegas} de las {total} combinaciones "
-            f"de 3 bits dan 000 y las otras {total - ciegas} se corrigen mal. Con distancia "
-            "mínima 3 el código sirve para corregir 1 bit o, si no corrigiera, para detectar "
-            "hasta 2; no las dos cosas a la vez.")
+        paso = self._paso()
+        self._pintado = self._clave_pintada()
+        v = A.vista(p, paso)
+        self.v_paso.set(f"Paso {paso}/{A.PASOS}")
+        self.v_linea.set(self.escena.por_roles(v.texto))
+        for n, chip in enumerate(self.chips, 1):
+            activo = n == paso
+            chip.configure(bg=theme.TINTA if activo else theme.PANEL,
+                           fg=theme.PAPEL if activo else (theme.TINTA2 if n <= self._limite()
+                                                          else theme.REGLA))
+        self._habilitar(self.b_paso_ant, paso > 1)
+        self._habilitar(self.b_paso_sig, paso < self._limite())
+        cv = self.cv
+        cv.delete("all")
+        self._dibujar_venn(v)
+        self._dibujar_palabra(v, p)
+        self._dibujar_diana(v, p)
+
+    # ------------------------------------------------------------------ el diagrama de Venn
+    def _dibujar_venn(self, v: A.Vista) -> None:
+        cv = self.cv
+        for k, (cx, cy) in CENTROS.items():
+            estado = v.circulos[k]
+            color = (theme.ACK if estado == "ok" else theme.ERROR if estado == "mal"
+                     else theme.DATOS if v.calculando else theme.TINTA2)
+            cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=color,
+                           width=4 if estado or v.calculando else 2, tags=(f"circulo_{k}",))
+            x, y = NOMBRES_CIRCULO[k]
+            self._escribir(x, y, k + ("  par ✓" if estado == "ok" else
+                                      "  impar ✗" if estado == "mal" else ""),
+                           anchor="center", font=self.f.titulo, fill=color,
+                           tags=(f"veredicto_{k}",))
+        punteada = self.escena.metodo != "hamming"
+        for nombre, (x, y) in ANCLAS.items():
+            valor = v.bits[nombre]
+            es_k = nombre in A.CIRCULOS
+            if nombre == v.senalado or (es_k and v.calculando):
+                cv.create_rectangle(x - ANCHO_F / 2 - 5, y - ALTO_F / 2 - 5, x + ANCHO_F / 2 + 5,
+                                    y + ALTO_F / 2 + 5, fill=theme.RESALTADOR, outline="",
+                                    tags=("halo",))
+            marcado = nombre in v.rojos or nombre in v.verdes
+            fondo = (theme.ERROR if nombre in v.rojos else theme.ACK if nombre in v.verdes
+                     else theme.DATOS_SUAVE if es_k else theme.PANEL)
+            cv.create_rectangle(
+                x - ANCHO_F / 2, y - ALTO_F / 2, x + ANCHO_F / 2, y + ALTO_F / 2, fill=fondo,
+                outline=theme.TINTA if nombre == v.corregido else theme.TINTA2,
+                width=3 if nombre == v.corregido else 1,
+                dash=(3, 3) if es_k and (punteada or valor is None) else (),
+                tags=(f"ficha_{nombre}",))
+            self._escribir(x, y - 13, nombre, anchor="center", font=self.f.etiqueta,
+                           fill=theme.PAPEL if marcado else theme.TINTA2)
+            self._escribir(x, y + 7, "" if valor is None else str(valor), anchor="center",
+                           font=self.f.titulo, fill=theme.PAPEL if marcado else theme.TINTA,
+                           tags=(f"valor_{nombre}",))
+
+    def _dibujar_palabra(self, v: A.Vista, p: H.Pasos) -> None:
+        cv = self.cv
+        self._escribir(0, Y_PALABRA + 14, "Palabra", font=self.f.etiqueta, fill=theme.TINTA2)
+        punteada = self.escena.metodo != "hamming"
+        for i, nombre in enumerate(H.ETIQUETAS):
+            x = X_PALABRA + i * CELDA
+            valor = v.bits[nombre]
+            es_k = nombre in A.CIRCULOS
+            fondo = (theme.ERROR if nombre in v.rojos else theme.ACK if nombre in v.verdes
+                     else theme.DATOS_SUAVE if es_k else theme.PANEL)
+            cv.create_rectangle(x, Y_PALABRA, x + CELDA - 4, Y_PALABRA + 28, fill=fondo,
+                                outline=theme.DATOS if v.viaja else theme.REGLA,
+                                width=2 if v.viaja else 1,
+                                dash=(3, 3) if es_k and (punteada or valor is None) else (),
+                                tags=("celda_palabra",))
+            self._escribir(x + CELDA / 2 - 2, Y_PALABRA + 14, "" if valor is None else str(valor),
+                           anchor="center", font=self.f.dato,
+                           fill=theme.PAPEL if nombre in v.rojos or nombre in v.verdes
+                           else theme.TINTA)
+            self._escribir(x + CELDA / 2 - 2, Y_PALABRA - 9, nombre, anchor="center",
+                           font=self.f.etiqueta, fill=theme.TINTA2)
+        if v.viaja:
+            x0, x1, y = X_PALABRA, X_PALABRA + 7 * CELDA - 4, Y_PALABRA + 46
+            cv.create_line(x0 + 20, y, x1 - 20, y, fill=theme.DATOS, width=3, arrow="last",
+                           tags=("flecha",))
+            self._escribir(x0, y, self.escena.origen, anchor="center", font=self.f.titulo,
+                           fill=theme.DATOS)
+            self._escribir(x1, y, self.escena.destino, anchor="center", font=self.f.titulo,
+                           fill=theme.DATOS)
+
+    # ------------------------------------------------------------------ la diana
+    def _dibujar_diana(self, v: A.Vista, p: H.Pasos) -> None:
+        cv = self.cv
+        cx, cy = X_DIANA, Y_DIANA
+        if v.paso < 4:
+            self._escribir(cx, cy, "La diana se arma cuando la palabra llega a B.",
+                           anchor="center", fill=theme.TINTA2)
+            return
+        d = A.diana(p)
+        distancias = [x for x in sorted(d.anillos) if x]
+        if 0 in d.anillos:       # recibida válida: solo quedan 3 anillos; hueco para los rótulos
+            radios = {x: 76 + (RADIO_MAX - 76) * i / max(len(distancias) - 1, 1)
+                      for i, x in enumerate(distancias)}
+        else:
+            radios = {x: min(34, RADIO_MAX / max(distancias)) * x for x in distancias}
+        for r in radios.values():
+            cv.create_oval(cx - r, cy - r, cx + r, cy + r, outline=theme.REGLA, dash=(2, 3))
+        sitios: dict[str, tuple[float, float]] = {}
+        ocupados: list[tuple[float, float]] = []
+        for dist in distancias:
+            r = radios[dist]
+            hueco = math.degrees(math.asin(min(1, 32 / r)))       # sitio del número del anillo
+            puntos = sorted(d.anillos[dist], key=lambda q: q.dato)
+            for i, pt in enumerate(puntos):
+                grados = -90 + hueco + (360 - 2 * hueco) * (i + 0.5 + 0.5 * (dist % 2)) / len(puntos)
+                for intento in range(60):                 # se corre por el anillo si pisa a otra
+                    rad = math.radians(grados + 6 * intento)
+                    x, y = cx + r * math.cos(rad), cy + r * math.sin(rad)
+                    if all(abs(x - ox) > ANCHO_FICHA + 8 or abs(y - oy) > ALTO_FICHA + 8
+                           for ox, oy in ocupados):
+                        break
+                sitios[pt.dato] = (x, y)
+                ocupados.append((x, y))
+        for pt in d.anillos.get(0, []):
+            sitios[pt.dato] = (cx, cy)
+        for dist, r in radios.items():                      # el número de cada anillo, arriba
+            if dist:
+                t = self._escribir(cx, cy - r, str(dist), anchor="center",
+                                   font=self.f.etiqueta_medio, fill=theme.TINTA2, tags=("anillo",))
+                caja = cv.bbox(t)
+                fondo = cv.create_rectangle(caja[0] - 3, caja[1], caja[2] + 3, caja[3],
+                                            fill=theme.PAPEL, outline="")
+                cv.tag_lower(fondo, t)
+        # las palabras que importan, con su rótulo y una guía hasta ellas
+        mando = d.mando
+        elige = d.elige if v.paso == A.PASOS else None
+        junto = elige is not None and elige.dato == mando.dato
+        arriba, abajo = 16, ALTO_ANIM - 52
+
+        def donde(pt: A.PuntoDiana) -> tuple[float, int]:
+            x, y = sitios[pt.dato]
+            return min(max(x, cx - 250), cx + 250), arriba if y < cy else abajo
+
+        marcas = []                       # (palabra, color, texto, x, y) de los rótulos con guía
+        centro: list[tuple[str, str]] = []   # los del centro van debajo de la palabra, sin guía
+        for pt, color, texto in ((mando, theme.DATOS, "la que mandó A"),
+                                 (d.elige if elige is not None else None, theme.ACK,
+                                  "la que elige B")):
+            if pt is None:
+                continue
+            if pt.d == 0:
+                centro.append((texto if not centro else "y " + texto, color))
+            else:
+                x, y = donde(pt)
+                if any(m[4] == y and abs(m[3] - x) < 190 for m in marcas):   # que no se pisen
+                    y = abajo if y == arriba else arriba
+                marcas.append((pt, color, texto, x, y))
+        if junto and mando.d:                       # la misma palabra: un solo rótulo
+            marcas = [(mando, theme.DATOS, "la que mandó A y la que elige B") + donde(mando)]
+        for pt, color, texto, tx, ty in marcas:
+            px, py = sitios[pt.dato]
+            cv.create_line(tx, ty + (9 if ty < cy else -9), px, py, fill=color, width=2,
+                           tags=("guia",))
+            self._escribir(tx, ty, texto, anchor="center", font=self.f.cuerpo_medio, fill=color,
+                           tags=("rotulo_diana",))
+        for n, (texto, color) in enumerate(centro):
+            self._escribir(cx, cy + 37 + 14 * n, texto, anchor="center", font=self.f.etiqueta_medio,
+                           fill=color, tags=("rotulo_diana",))
+        for dist in sorted(d.anillos):
+            for pt in d.anillos[dist]:
+                x, y = sitios[pt.dato]
+                if pt.mando:
+                    cv.create_rectangle(x - ANCHO_FICHA / 2 - 5, y - ALTO_FICHA / 2 - 5,
+                                        x + ANCHO_FICHA / 2 + 5, y + ALTO_FICHA / 2 + 5,
+                                        outline=theme.DATOS, width=3, tags=("mando",))
+                if pt.elige and v.paso == A.PASOS:
+                    cv.create_rectangle(x - ANCHO_FICHA / 2 - 2, y - ALTO_FICHA / 2 - 2,
+                                        x + ANCHO_FICHA / 2 + 2, y + ALTO_FICHA / 2 + 2,
+                                        outline=theme.ACK, width=3, tags=("elige",))
+                cv.create_rectangle(x - ANCHO_FICHA / 2, y - ALTO_FICHA / 2,
+                                    x + ANCHO_FICHA / 2, y + ALTO_FICHA / 2,
+                                    fill=theme.DATOS_SUAVE, outline=theme.REGLA, tags=("ficha",))
+                self._escribir(x, y, pt.dato, anchor="center", font=self.f.dato)
+        palabra = "".join(map(str, p.recibida))
+        if 0 in d.anillos:                                  # lo que llegó es una palabra válida
+            self._escribir(cx, cy + 22, "recibida", anchor="center", font=self.f.etiqueta,
+                           fill=theme.ERROR if p.invertidas else theme.TINTA2,
+                           tags=("recibida",))
+        else:
+            cv.create_oval(cx - 6, cy - 6, cx + 6, cy + 6, fill=theme.ERROR, outline=theme.PAPEL,
+                           width=2, tags=("centro",))
+            lx, ly = cx + 270, 44
+            cv.create_line(lx - 6, ly + 6, cx, cy, fill=theme.ERROR, dash=(3, 3), tags=("guia",))
+            self._escribir(lx, ly, f"recibida: {palabra}", anchor="e", font=self.f.dato,
+                           fill=theme.ERROR, tags=("recibida",))
+        self._escribir(cx, ALTO_ANIM - 10, anchor="center",
+                       texto="Centro: la palabra recibida. Anillos: las 16 palabras válidas "
+                             "(sus 4 bits de datos) según su distancia en bits.",
+                       font=self.f.etiqueta, fill=theme.TINTA2)

@@ -13,6 +13,7 @@ import time
 import tkinter as tk
 
 from tele_ir_link.ui import enlace as E
+from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui import theme
 from tele_ir_link.ui import transmision as T
 from tele_ir_link.ui.columna import Columna
@@ -76,7 +77,7 @@ class App(tk.Tk):
         self.enlace = PestanaEnlace(self.area, self.fuentes, tr, self.abrir_senal)
         self.ruido = PestanaRuido(self.area, self.fuentes, tr)
         self.deteccion = PestanaDeteccion(self.area, self.fuentes, tr)
-        self.hamming = PestanaHamming(self.area, self.fuentes, tr)
+        self.hamming = PestanaHamming(self.area, self.fuentes, tr, self._usar_hamming)
         self.comparar = PestanaComparar(self.area, self.fuentes, tr, self._extender_reloj)
         self.paginas: dict[str, tk.Frame] = dict(
             zip(PESTANAS, (self.enlace, self.ruido, self.deteccion, self.hamming,
@@ -162,6 +163,7 @@ class App(tk.Tk):
             self._subrayados[n].configure(bg=theme.TINTA if activo else theme.PAPEL)
         self.paginas[nombre].pack(fill="both", expand=True)
         self.pestana = nombre
+        self.transmision.activar_pasos(nombre == "Hamming")
         self._extender_reloj()
         self._refrescar_pagina()
 
@@ -170,7 +172,13 @@ class App(tk.Tk):
         self._marcar()
 
     def _marcar(self) -> None:
-        self.barra.marcar(getattr(self.paginas[self.pestana], "marcados", ()))
+        pagina = self.paginas[self.pestana]
+        self.barra.marcar(getattr(pagina, "marcados", ()), getattr(pagina, "marcados_bits", ()))
+
+    def _usar_hamming(self) -> None:
+        """Botón de la pestaña Hamming: cambia el método de la columna y simula otra vez."""
+        self.columna.v_deteccion.set(P.NOMBRES_DETECCION["hamming"])
+        self.columna._emitir()
 
     def _extender_reloj(self) -> None:
         """Con Comparar a la vista el reloj llega hasta que termina el modo más lento."""
@@ -268,10 +276,10 @@ class App(tk.Tk):
                 self.comparar.actualizar(tr.parametros)
         if cambio == T.REPRODUCCION:
             self.barra.refrescar_controles()
-        elif cambio != T.TIEMPO:
+        elif cambio not in (T.TIEMPO, T.PASO):
             self.barra.refrescar()
         self._refrescar_pagina()
-        if cambio != T.TIEMPO:
+        if cambio not in (T.TIEMPO, T.PASO):
             self._poner_estado()
             if cambio == T.TRANSMISION and tr.resultado.caido:
                 self.v_estado.set("Enlace caído")

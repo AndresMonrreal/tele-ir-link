@@ -108,8 +108,18 @@ La ventana abre en Enlace.
   verlo), cuyo barrido sigue el reloj.
 - **Detección:** las tablas de VRC (paridad par o impar) y LRC, la división del CRC paso a paso
   sobre un byte (polinomios 1101, 1011 o 10011) y un resumen de qué detecta VRC, LRC y CRC-16.
-- **Hamming:** el cálculo con la notación de clase bloque por bloque, la distancia de Hamming
-  entre lo enviado y lo recibido, la distancia mínima del código y los casos de 1, 2 y 3 bits.
+- **Hamming:** una animación de 7 pasos de un bloque (un nibble) de la trama en foco, con la
+  notación de clase (b4 b3 b2 k3 b1 k2 k1): A coloca los datos, cada círculo del diagrama de
+  Venn calcula su k con paridad par, la palabra viaja, se ven los bits dañados, B revisa cada
+  círculo (verde cuadra, rojo no), los rojos forman el síndrome y señalan la posición, y se
+  corrige ese bit (con 2 errores corrige el equivocado; con errores que forman otra palabra
+  válida ningún círculo se enciende). A la derecha, una diana con la palabra recibida al centro y
+  las 16 palabras válidas en anillos según su distancia, con «la que mandó A» y «la que elige B».
+  Por defecto muestra el primer bloque con bits dañados; los demás dañados van en botones. Con la
+  reproducción corriendo el reloj espera en el evento mientras corren los pasos; al saltar de
+  evento se ve el resultado (paso 7). Con un método distinto de Hamming las k no viajan en la
+  trama (se dibujan punteadas) y un botón cambia el método de la columna a Hamming; con Hamming,
+  las k del bloque se subrayan en el CHECK de la tira.
 - **Comparar ARQ:** los tres modos con la misma transmisión y el mismo reloj; el carril del modo
   de la columna es el mismo resultado del Enlace. Con ruido aleatorio hay además una tarjeta por
   modo y una conclusión con el promedio de varias corridas con otras semillas (20, o menos si el
@@ -138,8 +148,8 @@ Dentro de `ui/`:
   (`barra_transmision.py`, una pestaña por archivo y piezas comunes; solo dibujan).
 - **Lógica sin Tkinter:** `transmision.py` (la transmisión compartida: resultado, reloj y trama en
   foco), `parametros.py`, `casos.py` (los daños elegidos), `simulacion.py` (corre `arq.simular`),
-  `enlace.py`, `comparar.py`, `escena.py`, `tira.py`, `senal.py`, `errores.py`, `redundancia.py`
-  y `hamming_pasos.py`.
+  `enlace.py`, `comparar.py`, `escena.py`, `tira.py`, `senal.py`, `errores.py`, `redundancia.py`,
+  `hamming_pasos.py` y `hamming_anim.py` (los 7 pasos y la diana).
 - `demo.py` solo lo usan las pruebas.
 
 ## Contrato de eventos (`eventos.py`)

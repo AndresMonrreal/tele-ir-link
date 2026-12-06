@@ -149,21 +149,3 @@ def test_enlace_ver_la_senal_abre_ruido_en_la_trama_3(app, poner_demo):
     app.columna._emitir()
     app.esperar_simulacion()
     assert tr.k == 0 and app.ruido.escena.enviada == tr.foco().escena.enviada
-
-
-def test_la_pestana_hamming_usa_distancia_hamming_si_existe(app, monkeypatch, poner_trama):
-    from tele_ir_link import hamming
-    app.seleccionar("Hamming")
-    poner_trama(demo.escena_demo(app.columna.parametros()))             # 8 bits invertidos
-    monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
-    app.hamming.dibujar(True)
-    app.update()
-    assert "Pendiente" == app.hamming.insignia_ham.cget("text")
-    assert app.hamming.insignia_ham.winfo_ismapped()
-    monkeypatch.setattr(hamming, "distancia_hamming",
-                        lambda a, b: sum((x ^ y).bit_count() for x, y in zip(a, b)),
-                        raising=False)
-    app.hamming.dibujar(True)
-    app.update()
-    assert "8 bits" in app.hamming.v_ham_titulo.get()
-    assert not app.hamming.insignia_ham.winfo_ismapped()

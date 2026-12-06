@@ -6,6 +6,7 @@ Todas las pestañas leen de aquí. ``Transmision`` avisa a quien se suscriba:
 - ``EVENTO``: cambió el número de evento (por la reproducción o por anterior/siguiente).
 - ``TIEMPO``: avanzó el reloj dentro del mismo evento.
 - ``REPRODUCCION``: se pausó, se reanudó o cambió la cámara lenta.
+- ``PASO``: cambió el paso de la animación de Hamming dentro del mismo evento.
 
 El reloj no usa after() ni mira la hora: la ventana le pasa cuánto tiempo real transcurrió.
 
@@ -25,6 +26,8 @@ from tele_ir_link.hamming import distancia_hamming
 from tele_ir_link.tramas import (INICIO, METODOS, TAM_ENCABEZADO, TipoTrama, armar_trama,
                                  leer_trama_detalle)
 from tele_ir_link.ui import enlace as E
+from tele_ir_link.ui import hamming_anim as A
+from tele_ir_link.ui import hamming_pasos as H
 from tele_ir_link.ui.escena import EscenaTrama
 from tele_ir_link.ui.parametros import Parametros
 from tele_ir_link.ui.simulacion import SEMILLA, Resultado, simular_parametros
@@ -33,6 +36,7 @@ TRANSMISION = "transmision"
 EVENTO = "evento"
 TIEMPO = "tiempo"
 REPRODUCCION = "reproduccion"
+PASO = "paso"
 
 
 # ------------------------------------------------------------------ qué hace el receptor
@@ -168,6 +172,12 @@ class Transmision:
         self.seg_por_marca = E.SEG_POR_MARCA_DEFECTO  # cámara lenta
         self.t_extra = 0.0                            # el modo más lento, con Comparar a la vista
         self.generacion = 0                           # cuántas simulaciones se han cargado
+        # animación de Hamming: con la pestaña a la vista, el reloj espera en cada evento con
+        # bytes mientras corren los 7 pasos
+        self.pasos_activos = False
+        self.paso = A.PASOS                           # paso que se ve (7: el resultado)
+        self.retenido = False                         # el reloj espera a que acaben los pasos
+        self._seg_paso = 0.0
         self._oyentes: list[Callable[[str], None]] = []
 
     def suscribir(self, oyente: Callable[[str], None]) -> None:
@@ -187,6 +197,7 @@ class Transmision:
         self.generacion += 1
         self.t, self.k, self.t_extra = 0.0, 0, 0.0
         self.saltado = False
+        self._soltar_pasos()
         self.reproduciendo = bool(self.eventos)
         self._avisar(TRANSMISION)
 
@@ -222,6 +233,9 @@ class Transmision:
         """Pasan ``segundos`` reales: el reloj corre a la velocidad de la cámara lenta."""
         if not self.reproduciendo:
             return
+        if self.retenido:
+            self._correr_pasos(segundos)
+            return
         velocidad = self.total / self.duracion_real
         t = self.t + segundos * velocidad
         if t >= self.fin - E.EPS:
@@ -230,8 +244,11 @@ class Transmision:
         k = max(self.k, E.indice_evento(self.resultado.escenario, t))
         cambio = EVENTO if k != self.k else TIEMPO
         self.k = k
+        if cambio == EVENTO and self._hay_pasos():
+            self.t = self.eventos[k - 1].t              # el reloj se queda en el evento
+            self._empezar_pasos()
         self._avisar(cambio)
-        if t >= self.fin:
+        if t >= self.fin and not self.retenido:
             self.reproduciendo = False
             self._avisar(REPRODUCCION)
 
@@ -240,6 +257,7 @@ class Transmision:
         self.k = max(0, min(k, len(self.eventos)))
         self.t = 0.0 if self.k == 0 else self.eventos[self.k - 1].t
         self.saltado = True
+        self._soltar_pasos()
         estaba, self.reproduciendo = self.reproduciendo, False
         self._avisar(EVENTO)
         if estaba:
@@ -265,11 +283,15 @@ class Transmision:
         self.reproduciendo = not self.reproduciendo
         if self.reproduciendo:
             self.saltado = False
+            if not self.retenido and self._hay_pasos():   # volver a ver el evento paso a paso
+                self._empezar_pasos()
+                self._avisar(PASO)
         self._avisar(REPRODUCCION)
 
     def repetir(self) -> None:
         """La misma transmisión desde el inicio."""
         self.t, self.k, self.saltado = 0.0, 0, False
+        self._soltar_pasos()
         self.reproduciendo = bool(self.eventos)
         self._avisar(EVENTO)
         self._avisar(REPRODUCCION)
@@ -295,6 +317,53 @@ class Transmision:
         if hasta - desde <= E.EPS:
             return 1.0
         return min(max((self.t - desde) / (hasta - desde), 0.0), 1.0)
+
+    # -------------------------------------------------------------- pasos de Hamming
+    def activar_pasos(self, si: bool) -> None:
+        """La pestaña Hamming se ve (o ya no): con ella a la vista el reloj espera los pasos."""
+        self.pasos_activos = si
+        if not si and self.retenido:
+            self._soltar_pasos()
+            self._avisar(PASO)
+
+    def _hay_pasos(self) -> bool:
+        """El evento actual deja a B una trama que Hamming puede analizar."""
+        if not self.pasos_activos or self.k == 0:
+            return False
+        foco = self.foco()
+        if foco is None or foco.indice != self.k - 1 or foco.escena.recibida is None:
+            return False
+        e = foco.escena
+        return bool(H.bloques_de(e.enviada, e.recibida, e.metodo))
+
+    def _empezar_pasos(self) -> None:
+        self.retenido, self.paso, self._seg_paso = True, 1, 0.0
+
+    def _soltar_pasos(self) -> None:
+        self.retenido, self.paso, self._seg_paso = False, A.PASOS, 0.0
+
+    def _correr_pasos(self, segundos: float) -> None:
+        self._seg_paso += segundos
+        if self._seg_paso < A.SEG_PASO:
+            return
+        self._seg_paso = 0.0
+        if self.paso < A.PASOS:
+            self.paso += 1
+        else:
+            self.retenido = False                       # acabó: el reloj sigue
+            if self.t >= self.fin - E.EPS:
+                self.reproduciendo = False
+                self._avisar(PASO)
+                self._avisar(REPRODUCCION)
+                return
+        self._avisar(PASO)
+
+    def poner_paso(self, paso: int) -> None:
+        """Va al paso ``paso`` (1 a 7) del evento actual, a mano."""
+        paso = max(1, min(paso, A.PASOS))
+        if paso != self.paso:
+            self.paso, self._seg_paso = paso, 0.0
+            self._avisar(PASO)
 
     # -------------------------------------------------------------- foco
     def foco(self) -> Foco | None:

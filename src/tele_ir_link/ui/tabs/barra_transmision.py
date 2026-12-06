@@ -25,6 +25,7 @@ class BarraTransmision(tk.Frame):
         self.f = fuentes
         self.tr = transmision
         self.marcados: tuple[int, ...] = ()       # bytes que subraya la pestaña a la vista
+        self.marcados_bits: tuple[int, ...] = ()  # bits sueltos que subraya (las k del CHECK)
         self._clave: tuple | None = None          # (generación, índice) dibujado en la tira
         self.foco: Foco | None = None
 
@@ -123,10 +124,10 @@ class BarraTransmision(tk.Frame):
             self._dibujar_tira()
             self._ubicar()
 
-    def marcar(self, marcados: tuple[int, ...]) -> None:
-        """Subraya en la tira los bytes que la pestaña está mirando."""
-        if tuple(marcados) != self.marcados:
-            self.marcados = tuple(marcados)
+    def marcar(self, marcados: tuple[int, ...], bits: tuple[int, ...] = ()) -> None:
+        """Subraya en la tira los bytes (y los bits sueltos) que la pestaña está mirando."""
+        if (tuple(marcados), tuple(bits)) != (self.marcados, self.marcados_bits):
+            self.marcados, self.marcados_bits = tuple(marcados), tuple(bits)
             self._dibujar_tira()
 
     # ------------------------------------------------------------------ la tira
@@ -181,6 +182,10 @@ class BarraTransmision(tk.Frame):
                 pos = 8 * i + j
                 x, y = tira.celda(pos)
                 bit = (bits[i] >> (7 - j)) & 1
+                if pos in self.marcados_bits:
+                    cv.create_line(x, y + tira.ALTO_BIT + 12, x + tira.ANCHO_BIT,
+                                   y + tira.ALTO_BIT + 12, fill=theme.DATOS, width=3,
+                                   tags=("marca_bit",))
                 malo = pos in danados
                 if perdida:
                     cv.create_rectangle(x, y, x + tira.ANCHO_BIT, y + tira.ALTO_BIT,

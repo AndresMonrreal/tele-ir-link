@@ -306,3 +306,104 @@ def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
     assert n and tr.encabezado().endswith(f"todavía en camino · {T.estado(tr.foco().escena)}")
     tr.ir_a(1)
     assert "todavía en camino" not in tr.encabezado()
+
+
+# ------------------------------------------------------------------ el reloj y los pasos de Hamming
+
+def _con_pasos(caso=casos.UN_BIT, metodo="hamming", activos=True):
+    tr = T.Transmision()
+    tr.regenerar(P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+                              P.config_de_ruido("blanco", "sin ruido"), metodo, "retroceda_n", 4,
+                              12, P.MENSAJE_DEFECTO, caso=caso))
+    tr.activar_pasos(activos)
+    return tr
+
+
+def _correr(tr, dt=0.05, limite=20000):
+    """Avanza hasta el fin dando cuenta de cada parada: [(k, t, [pasos vistos])]."""
+    paradas, visto = [], None
+    for _ in range(limite):
+        if not tr.reproduciendo:
+            break
+        tr.avanzar(dt)
+        if tr.retenido:
+            if visto is None or visto[0] != tr.k:
+                visto = (tr.k, tr.t, [])
+                paradas.append(visto)
+            if not visto[2] or visto[2][-1] != tr.paso:
+                visto[2].append(tr.paso)
+    return paradas
+
+
+def test_el_reloj_espera_en_cada_evento_con_bytes_mientras_corren_los_7_pasos():
+    tr = _con_pasos()
+    tr.repetir()
+    paradas = _correr(tr)
+    llegadas = [k for k, e in enumerate(tr.eventos, 1)
+                if e.enviada is not None and e.recibida is not None]
+    assert [k for k, _, _ in paradas] == llegadas
+    assert all(pasos == [1, 2, 3, 4, 5, 6, 7] for _, _, pasos in paradas)
+    assert all(t == tr.eventos[k - 1].t for k, t, _ in paradas)      # el reloj se quedó ahí
+    assert not tr.reproduciendo and tr.terminada and not tr.retenido
+
+
+def test_sin_la_pestana_hamming_el_reloj_no_espera():
+    tr = _con_pasos(activos=False)
+    tr.repetir()
+    assert _correr(tr) == [] and tr.terminada
+
+
+def test_los_pasos_corren_a_su_ritmo_y_la_pausa_los_congela():
+    tr = _con_pasos()
+    tr.repetir()
+    while not tr.retenido:
+        tr.avanzar(0.05)
+    k, t = tr.k, tr.t
+    assert tr.paso == 1
+    tr.avanzar(0.7)
+    assert tr.paso == 1
+    tr.avanzar(0.71)
+    assert tr.paso == 2
+    tr.alternar()                                   # pausa: los pasos se congelan
+    tr.avanzar(10)
+    assert tr.paso == 2 and tr.k == k and tr.t == t and tr.retenido
+    tr.alternar()                                   # reanuda en el mismo paso, sin repetir
+    assert tr.paso == 2 and tr.retenido
+
+
+def test_saltar_de_evento_muestra_el_resultado_y_play_vuelve_a_ver_los_pasos():
+    tr = _con_pasos()
+    k = next(i for i, e in enumerate(tr.eventos, 1) if e.recibida is not None)
+    tr.repetir()
+    tr.ir_a(k)
+    assert tr.paso == 7 and not tr.retenido and not tr.reproduciendo
+    tr.alternar()                                   # play: el evento otra vez, desde el paso 1
+    assert tr.reproduciendo and tr.retenido and tr.paso == 1 and tr.k == k
+    tr.poner_paso(5)
+    assert tr.paso == 5 and tr.retenido
+    tr.poner_paso(99)
+    assert tr.paso == 7
+    tr.siguiente()
+    assert not tr.retenido and tr.paso == 7
+
+
+def test_irse_de_la_pestana_suelta_el_reloj():
+    tr = _con_pasos()
+    tr.repetir()
+    while not tr.retenido:
+        tr.avanzar(0.05)
+    tr.activar_pasos(False)
+    assert not tr.retenido and tr.paso == 7 and tr.reproduciendo
+    k = tr.k
+    for _ in range(2000):
+        tr.avanzar(0.05)
+    assert tr.k > k
+
+
+def test_la_trama_perdida_no_detiene_el_reloj():
+    tr = _con_pasos(casos.PERDIDA)
+    tr.repetir()
+    paradas = _correr(tr)
+    perdidas = [k for k, e in enumerate(tr.eventos, 1) if e.enviada is not None
+                and e.recibida is None]
+    assert perdidas and not set(perdidas) & {k for k, _, _ in paradas}

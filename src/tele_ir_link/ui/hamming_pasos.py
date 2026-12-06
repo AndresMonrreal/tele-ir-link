@@ -182,13 +182,28 @@ def bloques_de(enviada: bytes, recibida: bytes, metodo: str) -> list[Bloque]:
 
 
 def bloque_por_defecto(bloques: list[Bloque]) -> int:
-    """El primero con síndrome; si no, el primero dañado; si no, el primero de los datos."""
-    for criterio in (lambda b: b.pasos.posicion, lambda b: b.pasos.invertidas):
-        encontrado = next((b.indice for b in bloques if criterio(b)), None)
-        if encontrado is not None:
-            return encontrado
+    """El primero con bits dañados (aunque su síndrome dé 000); si no hay, el primero de los
+    datos."""
+    danado = next((b.indice for b in bloques if b.pasos.invertidas), None)
+    if danado is not None:
+        return danado
     primero = 2 * (TAM_ENCABEZADO - 1)
     return primero if primero < len(bloques) else 0
+
+
+def bloques_danados(bloques: list[Bloque]) -> list[int]:
+    return [b.indice for b in bloques if b.pasos.invertidas]
+
+
+def bits_k_en_check(enviada: bytes, metodo: str, indice: int) -> tuple[int, ...]:
+    """Posiciones (de bit, en toda la trama) de k3 k2 k1 del bloque ``indice`` dentro del CHECK.
+
+    Solo con Hamming: con otro método las k no viajan en la trama.
+    """
+    if metodo != "hamming":
+        return ()
+    inicio = 8 * (len(enviada) - errores.tam_check(enviada, metodo)) + 3 * indice
+    return tuple(range(inicio, inicio + 3))
 
 
 def balance(bloques: list[Bloque]) -> str:
