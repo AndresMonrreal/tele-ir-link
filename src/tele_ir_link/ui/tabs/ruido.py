@@ -175,7 +175,6 @@ class PestanaRuido(PaginaTrama):
         cv.create_line(der, 77, X1, 100, fill=theme.OSC_CANAL)
 
         self.osc.dibujar(d, GEOM_ERRORES)
-        self._datos = d
         self._k_dibujado, self.progreso = self.tr.k, 0.0
         extra = perfil.nota
         self.v_nota.set("Señal ilustrativa" + (f" · {extra}" if extra else ""))

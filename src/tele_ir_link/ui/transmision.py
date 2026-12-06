@@ -32,7 +32,7 @@ from tele_ir_link.ui import hamming_anim as A
 from tele_ir_link.ui import hamming_pasos as H
 from tele_ir_link.ui.escena import EscenaTrama
 from tele_ir_link.ui.parametros import Parametros
-from tele_ir_link.ui.simulacion import SEMILLA, Resultado, simular_parametros
+from tele_ir_link.ui.simulacion import SEMILLA, Resultado
 
 TRANSMISION = "transmision"
 EVENTO = "evento"
@@ -217,10 +217,6 @@ class Transmision:
         self.reproduciendo = bool(self.eventos)
         self._avisar(TRANSMISION)
 
-    def regenerar(self, parametros: Parametros) -> None:
-        """Simula con los parámetros y la semilla actual, y la carga."""
-        self.cargar(simular_parametros(parametros, self.semilla), parametros)
-
     def nueva_semilla(self) -> int:
         self.semilla += 1
         return self.semilla
@@ -335,10 +331,6 @@ class Transmision:
         return min(max((self.t - desde) / (hasta - desde), 0.0), 1.0)
 
     # -------------------------------------------------------------- pasos de las animaciones
-    @property
-    def pasos_activos(self) -> bool:
-        return self.guion is not None
-
     def activar_pasos(self, si: bool, guion: str = HAMMING) -> None:
         """Una pestaña con animación se ve (o ya no): con ella a la vista el reloj espera los
         pasos de su ``guion``."""

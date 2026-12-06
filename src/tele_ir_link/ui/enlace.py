@@ -11,7 +11,6 @@ Sin ella usan 1 µs, que es la escala de la maqueta.
 from __future__ import annotations
 
 import bisect
-import math
 from dataclasses import dataclass, replace
 
 from tele_ir_link.arq import MAX_REINTENTOS

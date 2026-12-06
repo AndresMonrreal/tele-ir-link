@@ -61,12 +61,6 @@ class Osciloscopio:
     def x_bit(self, t_bits: float) -> float:
         return self.g.x0 + self.g.ancho_bit * t_bits
 
-    def bit_en(self, x: float, y: float) -> int | None:
-        """Índice del bit bajo un clic dentro de la rejilla, o None."""
-        if not (self.g.rej[0] <= y <= self.g.rej[1] and self.g.x0 <= x < self.g.x1):
-            return None
-        return int((x - self.g.x0) // self.g.ancho_bit)
-
     def _y(self, valor: float, fila: int) -> float:
         return senal.y_de_nivel(valor, self.d.perfil, self.g.cy[fila], self.g.amp)
 

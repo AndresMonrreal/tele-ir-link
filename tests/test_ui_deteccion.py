@@ -9,6 +9,7 @@ from tele_ir_link.ui import deteccion_anim as D
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui import transmision as T
 from tele_ir_link.ui.escena import EscenaTrama
+from tele_ir_link.ui.simulacion import simular_parametros
 
 
 def _escena(caso=casos.DOS_BITS, metodo="crc", datos=b"abcdefghijkl", seq=1):
@@ -265,9 +266,10 @@ def test_con_un_ack_los_papeles_se_invierten(app, poner_trama):
 
 def _con_pasos(caso=casos.DOS_BITS, metodo="crc", guion=T.DETECCION):
     tr = T.Transmision()
-    tr.regenerar(P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"),
-                              metodo, "retroceda_n", 4, 12, P.MENSAJE_DEFECTO, caso=caso))
+                              metodo, "retroceda_n", 4, 12, P.MENSAJE_DEFECTO, caso=caso)
+    tr.cargar(simular_parametros(prm, tr.semilla), prm)
     tr.activar_pasos(True, guion)
     return tr
 
@@ -335,7 +337,7 @@ def test_cambiar_de_pestana_suelta_el_reloj_y_cada_guion_es_suyo():
     tr.activar_pasos(True, T.HAMMING)                                # otra animación: se suelta
     assert not tr.retenido and tr.guion == T.HAMMING
     tr.activar_pasos(False)
-    assert tr.guion is None and not tr.pasos_activos
+    assert tr.guion is None
 
 
 def test_en_el_evento_cero_solo_se_ven_los_tres_primeros_pasos(app, abrir):

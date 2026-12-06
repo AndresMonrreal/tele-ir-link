@@ -5,7 +5,7 @@ ARQ). Hay dos cálculos distintos y la pestaña los rotula así:
 
 - La animación usa **una sola corrida** por modo, con la semilla de la transmisión; la del
   modo de la columna es la misma que muestra el Enlace.
-- Las tarjetas y la conclusión usan el **promedio de varias corridas** con distintas semillas
+- La línea al pie usa el **promedio de varias corridas** con distintas semillas
   (``experimentos.comparar_modos``), para que una racha de suerte de una corrida no engañe.
 
 El tiempo total (lo que tarda en confirmarse todo el mensaje) es lo que hace justa la
@@ -22,7 +22,7 @@ from tele_ir_link.canal import Sentido
 from tele_ir_link.experimentos import ResumenModo, comparar_modos
 from tele_ir_link.eventos import TipoEvento
 from tele_ir_link.ui import enlace as E
-from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo, nombre_arq
+from tele_ir_link.ui.parametros import Parametros, formato_tiempo, nombre_arq
 from tele_ir_link.ui.simulacion import (SEMILLA, VENTANA_MAX_SELECTIVO, Resultado,
                                         simular_parametros)
 
@@ -104,24 +104,6 @@ def mas_rapido_corrida(cifras: dict[str, CifrasCorrida]) -> str | None:
     return min(buenas, key=buenas.get) if buenas else None
 
 
-def _comparables(resumen: dict[str, ResumenModo]) -> dict[str, float]:
-    """Tiempo promedio de los modos con la mejor entrega (y que entregaron algo).
-
-    El tiempo de una corrida caída cuenta hasta la caída, así que un modo que se rinde antes
-    parecería más rápido; solo se compara el tiempo entre modos que entregan igual de bien.
-    """
-    mejor = max(r.entrega for r in resumen.values())
-    if mejor <= 0:
-        return {}
-    return {m: r.tiempo_total_s for m, r in resumen.items() if r.entrega >= mejor - 1e-9}
-
-
-def mas_rapido(resumen: dict[str, ResumenModo]) -> str | None:
-    """Modo con menor tiempo total promedio entre los que mejor entregan el mensaje."""
-    con_tiempo = _comparables(resumen)
-    return min(con_tiempo, key=con_tiempo.get) if con_tiempo else None
-
-
 def conclusion_corrida(cifras: dict[str, CifrasCorrida], ventana: int, semilla: int) -> str:
     """La frase de abajo, sacada de **la corrida animada** (la misma que "Más rápido" y las
     tarjetas), para que nunca se contradigan. El promedio vive aparte, en la línea al pie."""
@@ -154,42 +136,4 @@ def conclusion_corrida(cifras: dict[str, CifrasCorrida], ventana: int, semilla: 
                 if c.se_rinde is not None]
     if rendidos:
         partes.append("A se rindió con " + ", ".join(rendidos) + ".")
-    return " ".join(partes) + " " + cierre
-
-
-def conclusion(resumen: dict[str, ResumenModo]) -> str:
-    """La frase de abajo: quién termina primero y por cuánto. Dice que es un promedio."""
-    corridas = next(iter(resumen.values())).corridas
-    con_tiempo = _comparables(resumen)
-    cierre = f"Promedio de {corridas} corridas con distintas semillas."
-    if not con_tiempo:
-        return (f"En las {corridas} corridas el mensaje no llegó completo con ningún modo: no hay "
-                "tiempo que comparar. Baja el ruido o acerca los extremos.")
-    mejor = min(con_tiempo, key=con_tiempo.get)
-    peor = max(con_tiempo, key=con_tiempo.get)
-    partes: list[str] = []
-    if len(con_tiempo) == 1 and len(resumen) > 1:
-        partes.append(f"{NOMBRES_ARQ[mejor]} es el que mejor entrega el mensaje "
-                      f"({resumen[mejor].entrega:.0%} de las corridas, "
-                      f"{formato_tiempo(con_tiempo[mejor])} en promedio); "
-                      "con los otros modos el tiempo no es comparable.")
-    elif (con_tiempo[peor] - con_tiempo[mejor]) < UMBRAL_PARECIDO * con_tiempo[peor]:
-        partes.append("Los modos tardan casi lo mismo con estos parámetros "
-                      f"(la diferencia es menor a {UMBRAL_PARECIDO:.0%}).")
-    else:
-        menos = 1 - con_tiempo[mejor] / con_tiempo[peor]
-        partes.append(f"{NOMBRES_ARQ[mejor]} termina primero: {formato_tiempo(con_tiempo[mejor])} "
-                      f"en promedio, {menos:.0%} menos que {NOMBRES_ARQ[peor]} "
-                      f"({formato_tiempo(con_tiempo[peor])}).")
-    frugal = max(resumen, key=lambda m: resumen[m].eficiencia)
-    # con caídas la eficiencia promedia esas corridas como 0 y la comparación engaña
-    if (not any(r.fallos for r in resumen.values()) and frugal != mejor
-            and resumen[frugal].eficiencia > resumen[mejor].eficiencia):
-        partes.append(f"{NOMBRES_ARQ[frugal]} repite menos tramas (eficiencia "
-                      f"{resumen[frugal].eficiencia:.0%}) pero no es el más rápido.")
-    caidos = [NOMBRES_ARQ[m] for m, r in resumen.items() if r.fallos]
-    if caidos:
-        total = sum(r.fallos for r in resumen.values())
-        partes.append(f"El enlace cayó en {total} corridas ({', '.join(caidos)}); en el "
-                      "promedio cuentan con el tiempo hasta la caída.")
     return " ".join(partes) + " " + cierre

@@ -4,20 +4,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, NamedTuple
+from typing import Callable
 
 from tele_ir_link.ui import theme
-
-# La pestaña se diseña con coordenadas de ventana (1440x960). El área principal empieza
-# en x=281 (columna de 280 + regla) y y=57 (encabezado de 56 + regla).
-ORIGEN_X = 281
-ORIGEN_Y = 57
-
-
-def local(x: float, y: float) -> tuple[int, int]:
-    """Pasa una coordenada de la maqueta (ventana) a la de la página."""
-    return int(x - ORIGEN_X), int(y - ORIGEN_Y)
-
 
 MUESCA = 120               # lo que avanza la rueda en un paso (delta en Windows)
 PASO_PAGINA = 80           # píxeles de la página por cada paso
@@ -64,15 +53,6 @@ def barra(master: tk.Misc, orientacion: str, comando: Callable) -> ttk.Scrollbar
                          style=f"Pagina.{nombre}.TScrollbar")
 
 
-class Zona(NamedTuple):
-    """Un canvas dentro de la página con desplazamiento propio."""
-
-    lienzo: tk.Canvas
-    vsb: tk.Widget
-    paso: int
-    sigue_la_pagina: bool        # al llegar a su tope, la rueda pasa a la página
-
-
 class PaginaDesplazable(tk.Frame):
     """Marco de tamaño fijo que se desplaza si la ventana es más chica que la maqueta."""
 
@@ -82,7 +62,6 @@ class PaginaDesplazable(tk.Frame):
         self.lienzo = tk.Canvas(self, bg=theme.PAPEL, highlightthickness=0, bd=0)
         self.vsb = barra(self, "vertical", self.lienzo.yview)
         self.hsb = barra(self, "horizontal", self.lienzo.xview)
-        self.zonas: list[Zona] = []
         self.lienzo.configure(yscrollcommand=self.vsb.set, xscrollcommand=self.hsb.set,
                               scrollregion=(0, 0, ancho, alto))
         self.lienzo.pack(side="left", fill="both", expand=True)
@@ -122,35 +101,13 @@ class PaginaDesplazable(tk.Frame):
             self.vsb.pack_forget()
             self.lienzo.yview_moveto(0)
 
-    def zona_con_scroll(self, lienzo: tk.Canvas, vsb: tk.Widget, paso: int,
-                        sigue_la_pagina: bool = False) -> None:
-        """Con el puntero sobre ``lienzo`` y su barra a la vista, la rueda lo mueve a él."""
-        self.zonas.append(Zona(lienzo, vsb, paso, sigue_la_pagina))
-
-    def rueda_a_la_pagina(self, widget: tk.Widget) -> None:
-        """Para los selectores: la rueda mueve la página y no cambia la opción elegida."""
-        def mover(e: tk.Event, delta: int) -> str:
-            self._rueda(e, delta)
-            return "break"
-
-        al_girar_rueda(widget.bind, mover)
-
     def _rueda(self, e: tk.Event, delta: int) -> None:
         sobre = str(e.widget)
         if not (sobre == str(self) or sobre.startswith(f"{self}.")) or ".popdown" in sobre:
             return                              # otra pestaña, o la lista de un selector
         if not delta:
             return                              # touchpad moviéndose solo en horizontal
-        for zona in self.zonas:
-            if sobre in (str(zona.lienzo), str(zona.vsb)) and zona.vsb.winfo_manager():
-                if desplazar(zona.lienzo, delta, zona.paso) or not zona.sigue_la_pagina:
-                    return
         desplazar(self.lienzo, delta)
-
-    def poner(self, widget: tk.Widget, x: float, y: float, **kw: object) -> None:
-        """Coloca un widget con coordenadas de la maqueta."""
-        lx, ly = local(x, y)
-        widget.place(in_=self.interior, x=lx, y=ly, **kw)
 
 
 class BotonIcono(tk.Canvas):

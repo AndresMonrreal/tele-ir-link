@@ -202,8 +202,8 @@ Los casos de la columna usan este mecanismo (`ui/casos.py`).
 - **El resumen de Detección mira solo la verificación.** Si el daño cae en la bandera, el LEN o
   el TIPO, B puede descartar la trama por formato aunque el resumen diga que un método no lo
   detecta; la línea «Qué hace B» de la barra es la que dice qué pasa.
-- **El CRC paso a paso es didáctico:** usa un byte y un polinomio corto; la simulación usa
-  CRC-16 sobre SEQ, TIPO, LEN y datos.
+- **El CRC de Detección es el real:** la animación divide, XOR por XOR, el mismo CRC-16
+  (polinomio 0x11021) que la simulación calcula sobre SEQ, TIPO, LEN y datos.
 - **El promedio de Comparar ARQ no incluye los casos de daño**, por eso no se muestra con ellos.
 - **Hamming (7,4) corrige un bit por bloque.** Con dos bits en un bloque corrige mal y con tres
   puede no notar el error; la trama puede acabar entregada con error.

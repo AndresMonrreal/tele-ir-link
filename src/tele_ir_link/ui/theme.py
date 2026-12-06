@@ -22,7 +22,6 @@ ERROR = "#BE2F1E"
 ERROR_SUAVE = "#FAE7E4"
 PERDIDA = "#8B939D"
 RESALTADOR = "#FFE45C"
-AMBAR = "#B26A00"            # tercera serie de las gráficas
 
 # Osciloscopio
 OSC_FONDO = "#0F1922"

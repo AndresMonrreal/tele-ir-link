@@ -27,7 +27,7 @@ def _p(**cambios):
 def _cargada(**cambios):
     tr = T.Transmision()
     p = _p(**cambios)
-    tr.regenerar(p)
+    tr.cargar(simular_parametros(p, tr.semilla), p)
     return tr
 
 
@@ -42,7 +42,7 @@ def test_mismos_parametros_y_semilla_dan_lo_mismo_y_reiniciar_cambia_de_semilla(
     a, b = _cargada(), _cargada()
     assert a.semilla == SEMILLA and a.eventos == b.eventos
     assert a.nueva_semilla() == SEMILLA + 1
-    a.regenerar(a.parametros)
+    a.cargar(simular_parametros(a.parametros, a.semilla), a.parametros)
     assert a.eventos != b.eventos and a.k == 0 and a.t == 0 and a.reproduciendo
 
 
@@ -62,7 +62,7 @@ def test_el_reloj_avisa_de_cada_cambio():
     tr = T.Transmision()
     avisos = []
     tr.suscribir(avisos.append)
-    tr.regenerar(_p())
+    tr.cargar(simular_parametros(_p(), tr.semilla), _p())
     assert avisos == [T.TRANSMISION]
     tr.avanzar(1e-9)
     assert avisos[-1] == T.TIEMPO
@@ -300,7 +300,7 @@ def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
                      P.MENSAJE_DEFECTO)
     for semilla in range(30):                   # una semilla cuya primera trama llega dañada
         tr.semilla = semilla
-        tr.regenerar(p)
+        tr.cargar(simular_parametros(p, tr.semilla), p)
         tr.ir_a(0)
         if tr.foco().escena.volteados:
             break
@@ -314,9 +314,10 @@ def test_antes_del_primer_evento_el_encabezado_dice_el_dano_que_marca_la_tira():
 
 def _con_pasos(caso=casos.UN_BIT, metodo="hamming", activos=True):
     tr = T.Transmision()
-    tr.regenerar(P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"), metodo, "retroceda_n", 4,
-                              12, P.MENSAJE_DEFECTO, caso=caso))
+                              12, P.MENSAJE_DEFECTO, caso=caso)
+    tr.cargar(simular_parametros(prm, tr.semilla), prm)
     tr.activar_pasos(activos)
     return tr
 

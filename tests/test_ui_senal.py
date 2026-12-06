@@ -56,7 +56,8 @@ def test_muestrear_al_centro_reproduce_los_bits_recibidos(perfil):
         zona = (3, 11) if semilla % 2 else None
         muestras = senal.senal_recibida(bits, perfil, sigma=0.3, zona=zona, semilla=semilla)
         assert len(muestras) == 16 * senal.MUESTRAS_POR_BIT
-        assert senal.leer_bits(muestras, perfil, 16) == bits
+        leidos = [senal.muestrear(muestras[senal.indice_centro(b)], perfil) for b in range(16)]
+        assert leidos == bits
 
 
 def test_senal_repetible_con_semilla_fija():
@@ -83,7 +84,6 @@ def test_eje_de_tiempo_100mbps():
     assert senal.etiquetas_eje(16 / 115_200, 8)[1] == "µs"
 
 
-def test_x_de_bit_y_ventana():
-    assert senal.x_de_bit(0) == 120 and senal.x_de_bit(16) == 1096
+def test_ventana_bits():
     assert senal.ventana_bits(17, 18) == 16
     assert senal.ventana_bits(-3, 18) == 0

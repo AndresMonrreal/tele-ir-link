@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 
 from tele_ir_link.canal import ConfigRuido, Medio, Sentido
-from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
+from tele_ir_link.tramas import TipoTrama, armar_trama
 
 NOMBRES_ARQ: dict[str, str] = {
     "pare_espera": "Pare y espere",

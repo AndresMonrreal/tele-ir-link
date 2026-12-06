@@ -184,12 +184,6 @@ def indice_centro(bit: int, muestras_por_bit: int = MUESTRAS_POR_BIT) -> int:
     return bit * muestras_por_bit + muestras_por_bit // 2
 
 
-def leer_bits(muestras: list[float], perfil: Perfil, n_bits: int,
-              muestras_por_bit: int = MUESTRAS_POR_BIT) -> list[int]:
-    return [muestrear(muestras[indice_centro(b, muestras_por_bit)], perfil)
-            for b in range(n_bits)]
-
-
 # --- tiempo
 
 def escala_tiempo(total_s: float) -> tuple[float, str]:
@@ -217,10 +211,6 @@ def ventana_bits(primer_byte: int, n_bytes: int) -> tuple[int, int]:
 
 def duracion_bit_s(velocidad_bps: float) -> float:
     return 1.0 / velocidad_bps
-
-
-def x_de_bit(t_bits: float, x0: float = 120.0, ancho_bit: float = 61.0) -> float:
-    return x0 + ancho_bit * t_bits
 
 
 def y_de_nivel(valor: float, perfil: Perfil, cy: float, amplitud: float = 24.0) -> float:

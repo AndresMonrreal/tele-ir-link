@@ -12,6 +12,7 @@ from tele_ir_link.ui import theme, tira
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui.casos import invertir
 from tele_ir_link.ui.escena import EscenaTrama
+from tele_ir_link.ui.simulacion import simular_parametros
 from tele_ir_link.ui.tabs import hamming as tab_hamming
 
 
@@ -476,8 +477,9 @@ def test_la_rafaga_deja_3_bits_en_un_bloque_que_hamming_no_nota_y_ese_se_ve_prim
     from tele_ir_link.ui import transmision as T
     for metodo in ("crc", "hamming"):
         tr = T.Transmision()
-        tr.regenerar(replace(app.columna.parametros(), caso=casos.RAFAGA, deteccion=metodo,
-                             ruido="sin ruido"))
+        prm = replace(app.columna.parametros(), caso=casos.RAFAGA, deteccion=metodo,
+                   ruido="sin ruido")
+        tr.cargar(simular_parametros(prm, tr.semilla), prm)
         k = 1 + next(i for i, e in enumerate(tr.eventos)
                      if e.tipo.name == "DATOS" and e.seq == 1)
         tr.ir_a(k)

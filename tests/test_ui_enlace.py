@@ -1,12 +1,11 @@
 import pytest
 
 from tele_ir_link import hamming
-from tele_ir_link.canal import MEDIOS, Sentido
-from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama, leer_trama
+from tele_ir_link.canal import MEDIOS
+from tele_ir_link.tramas import TipoTrama, armar_trama, leer_trama
 from tele_ir_link.eventos import Direccion, Escenario, Estado, Evento, TipoEvento
 from tele_ir_link.ui import demo, errores
 from tele_ir_link.ui import enlace as E
-from tele_ir_link.ui.parametros import Parametros
 
 
 @pytest.fixture(scope="module")
@@ -16,14 +15,6 @@ def esc():
 
 def _evento(esc, n):                       # evento "n de 20" (base 1)
     return esc.eventos[n - 1]
-
-
-def _params(**cambios):
-    base = dict(medio="par_trenzado_utp", distancia_m=100.0, sentido=Sentido.DUPLEX,
-                ruido="medio", config_ruido=demo.NIVELES_RUIDO["medio"], deteccion="crc",
-                arq="retroceda_n", ventana=4, fragmento=12, mensaje=demo.MENSAJE_DEMO)
-    base.update(cambios)
-    return Parametros(**base)
 
 
 # --------------------------------------------------------------------- geometría
@@ -119,12 +110,6 @@ def test_tramas_demo_son_las_del_repo(esc):
     assert _evento(esc, 9).recibida is None                    # la perdida no llega
 
 
-def test_la_trama_3_del_enlace_coincide_con_la_de_senal_y_errores(esc):
-    escena = demo.escena_demo(_params())
-    malo = _evento(esc, 7)
-    assert (escena.enviada, escena.recibida) == (malo.enviada, malo.recibida)
-
-
 # --------------------------------------------------------------------- estado en un instante
 
 def test_estado_en_el_evento_12(esc):
@@ -188,18 +173,6 @@ def test_enlace_a_la_senal_sin_tramas_recibidas(esc):
     assert esc.eventos[i].seq == 4 and not E.escena_de_evento(esc, i).primer_envio
 
 
-# --------------------------------------------------------------------- aviso por parámetros
-
-def test_diferencias_con_la_demo():
-    assert demo.diferencias_con_demo(_params()) == []
-    assert demo.diferencias_con_demo(_params(medio="fibra_monomodo")) == ["medio"]
-    assert demo.diferencias_con_demo(_params(distancia_m=500.0)) == ["medio"]
-    assert demo.diferencias_con_demo(_params(sentido=Sentido.SEMIDUPLEX)) == ["sentido"]
-    assert set(demo.diferencias_con_demo(
-        _params(arq="pare_espera", ventana=2, fragmento=20, deteccion="lrc", mensaje="x"))) \
-        == {"ARQ", "ventana", "fragmento", "detección", "mensaje"}
-
-
 # --------------------------------------------------------------------- distancia de Hamming
 
 def test_distancia_de_hamming_pendiente_si_no_existe(monkeypatch):
@@ -212,7 +185,7 @@ def test_distancia_de_hamming_se_usa_si_existe(monkeypatch):
         return sum((x ^ y).bit_count() for x, y in zip(a, b))
 
     monkeypatch.setattr(hamming, "distancia_hamming", fake, raising=False)
-    esc = demo.escena_demo(_params())
+    esc = E.escena_de_evento(demo.escenario_demo(), 6)
     assert errores.distancia_hamming(esc.enviada, esc.recibida) == 8
     assert errores.distancia_hamming(b"\x00", b"\xff") == 8
 

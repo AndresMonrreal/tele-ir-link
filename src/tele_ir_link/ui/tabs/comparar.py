@@ -27,7 +27,7 @@ from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.ui import casos, comparar as C
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
-from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo, nombre_arq
+from tele_ir_link.ui.parametros import Parametros, formato_tiempo, nombre_arq
 from tele_ir_link.ui.simulacion import Resultado
 from tele_ir_link.ui.tabs.base import PaginaDesplazable
 from tele_ir_link.ui.transmision import Transmision

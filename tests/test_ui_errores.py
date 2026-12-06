@@ -1,20 +1,16 @@
-import pytest
-
 from tele_ir_link import hamming
-from tele_ir_link.canal import Sentido
 from tele_ir_link.tramas import METODOS, TipoTrama, armar_trama
 from tele_ir_link.ui import demo, errores, redundancia
-from tele_ir_link.ui.parametros import Parametros
+from tele_ir_link.ui import enlace as E
 
 
-def _params(metodo="crc", fragmento=12):
-    return Parametros("par_trenzado_utp", 100, Sentido.DUPLEX, "medio",
-                      demo.NIVELES_RUIDO["medio"], metodo, "retroceda_n", 4, fragmento,
-                      demo.MENSAJE_DEMO)
+def _escena():
+    """La trama 3 del escenario demo (evento 7), dañada en los bytes 9 y 10."""
+    return E.escena_de_evento(demo.escenario_demo(), 6)
 
 
-def test_escena_demo_aplica_el_error_de_la_maqueta():
-    e = demo.escena_demo(_params())
+def test_la_escena_demo_trae_el_error_de_la_maqueta():
+    e = _escena()
     assert e.seq == 3 and len(e.enviada) == 18
     assert e.bytes_danados == [8, 9]                  # "bytes 9 y 10"
     assert e.enviada[8] ^ e.recibida[8] == 0x1E
@@ -24,7 +20,7 @@ def test_escena_demo_aplica_el_error_de_la_maqueta():
 
 
 def test_resumen_vrc_no_detecta_lrc_y_crc_si():
-    e = demo.escena_demo(_params())
+    e = _escena()
     filas = {f.clave: f for f in redundancia.resumen(e.enviada, e.recibida, "crc")}
     assert list(filas) == ["vrc", "lrc", "crc"]
     assert not filas["vrc"].detecta
@@ -34,7 +30,7 @@ def test_resumen_vrc_no_detecta_lrc_y_crc_si():
 
 
 def test_resumen_usa_los_valores_del_repo():
-    e = demo.escena_demo(_params())
+    e = _escena()
     cont_env, cont_rec = e.enviada[1:-2], e.recibida[1:-2]
     crc = METODOS["crc"].calcular
     filas = {f.clave: f for f in redundancia.resumen(e.enviada, e.recibida, "crc")}
@@ -45,17 +41,11 @@ def test_resumen_usa_los_valores_del_repo():
 def test_distancia_de_hamming_pendiente_si_la_funcion_falta(monkeypatch):
     """Simula que hamming.py aún no tiene distancia_hamming, sea cual sea el estado del repo."""
     monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
-    e = demo.escena_demo(_params())
+    e = _escena()
     assert errores.distancia_hamming(e.enviada, e.recibida) is None
 
 
 def test_distancia_de_hamming_usa_la_funcion_real():
-    e = demo.escena_demo(_params())
+    e = _escena()
     assert errores.distancia_hamming(e.enviada, e.recibida) == 8
     assert errores.distancia_hamming(e.enviada, e.recibida) ==         hamming.distancia_hamming(e.enviada, e.recibida)
-
-
-def test_fragmento_corto_no_rompe_la_escena():
-    for frag in (1, 2, 5):
-        e = demo.escena_demo(_params(fragmento=frag))
-        assert len(e.enviada) == len(e.recibida)

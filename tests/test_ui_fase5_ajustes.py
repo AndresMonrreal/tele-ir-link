@@ -10,7 +10,7 @@ from tele_ir_link.arq import MODOS, NIVELES_RUIDO
 from tele_ir_link.canal import MEDIOS, ConfigRuido, Sentido
 from tele_ir_link.eventos import Estado, TipoEvento
 from tele_ir_link.ui import comparar as C
-from tele_ir_link.ui import demo, theme
+from tele_ir_link.ui import theme
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui.parametros import Parametros
@@ -287,18 +287,10 @@ def _p_enlace_al_limite(**cambios):
               config_ruido=NIVELES_RUIDO["medio"], fragmento=12, **cambios)
 
 
-def test_enlace_al_limite_algunos_modos_caen_y_el_mas_rapido_no_es_uno_de_ellos():
+def test_enlace_al_limite_algunos_modos_caen_y_otros_no():
     resumen = C.promediar(_p_enlace_al_limite(), corridas=5)
     assert any(r.fallos for r in resumen.values())
     assert not all(r.fallos == r.corridas for r in resumen.values())
-    entrega_max = max(r.entrega for r in resumen.values())
-    mejor = C.mas_rapido(resumen)
-    assert mejor is not None and resumen[mejor].entrega == entrega_max
-    # el modo que se cae cuenta su tiempo hasta la caída, que no puede ganar por rendirse antes
-    for r in resumen.values():
-        if r.entrega < entrega_max:
-            assert r.modo != mejor
-    assert "cayó en" in C.conclusion(resumen) and "hasta la caída" in C.conclusion(resumen)
 
 
 def test_comparar_el_promedio_de_un_modo_caido_va_en_la_linea_al_pie(app):
@@ -399,67 +391,9 @@ def test_correr_modos_solo_cambia_el_arq():
 def test_promediar_usa_los_parametros_de_la_columna():
     resumen = C.promediar(_p(), corridas=4)
     assert tuple(resumen) == MODOS and all(r.corridas == 4 for r in resumen.values())
-    assert C.mas_rapido(resumen) in MODOS
     # con ruido alto y ventana, el selectivo no tarda más que pare y espere
     assert resumen["rechazo_selectivo"].tiempo_total_s < resumen["pare_espera"].tiempo_total_s
 
-
-def _resumen(tiempos, efi=None, fallos=None, corridas=20, entrega=None):
-    efi = efi or {m: 0.5 for m in MODOS}
-    fallos = fallos or {m: 0 for m in MODOS}
-    entrega = entrega or {m: 1.0 - fallos[m] / corridas for m in MODOS}
-    return {m: X.ResumenModo(m, corridas, efi[m], 0.0, 1.0, 1.0, 10.0, tiempos[m], 0.0,
-                             fallos[m], entrega[m]) for m in MODOS}
-
-
-def test_conclusion_dice_quien_gana_y_que_es_un_promedio():
-    r = _resumen({"pare_espera": 100e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6})
-    texto = C.conclusion(r)
-    assert texto.startswith("Rechazo selectivo termina primero: 50.00 µs en promedio, 50% menos "
-                            "que Pare y espere (100.00 µs).")
-    assert "Promedio de 20 corridas con distintas semillas." in texto
-    assert C.mas_rapido(r) == "rechazo_selectivo"
-
-
-def test_conclusion_avisa_si_otro_modo_repite_menos_tramas():
-    r = _resumen({"pare_espera": 100e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6},
-                 efi={"pare_espera": 0.9, "retroceda_n": 0.5, "rechazo_selectivo": 0.7})
-    assert "Pare y espere repite menos tramas (eficiencia 90%) pero no es el más rápido." \
-        in C.conclusion(r)
-
-
-def test_conclusion_no_habla_de_eficiencia_si_hubo_caidas():
-    t = {"pare_espera": 100e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6}
-    efi = {"pare_espera": 0.9, "retroceda_n": 0.5, "rechazo_selectivo": 0.7}
-    con = _resumen(t, efi=efi, fallos={"pare_espera": 0, "retroceda_n": 3,
-                                       "rechazo_selectivo": 0})
-    assert "repite menos tramas" not in C.conclusion(con)
-    sin = _resumen(t, efi=efi)
-    assert "repite menos tramas" in C.conclusion(sin)
-
-
-def test_conclusion_cuando_casi_empatan():
-    r = _resumen({"pare_espera": 100e-6, "retroceda_n": 99e-6, "rechazo_selectivo": 98.5e-6})
-    assert "casi lo mismo" in C.conclusion(r) and "termina primero" not in C.conclusion(r)
-
-
-def test_conclusion_con_enlaces_caidos():
-    # Pare y espere se cayó siempre: su tiempo (hasta la caída) es el menor pero no gana
-    r = _resumen({"pare_espera": 10e-6, "retroceda_n": 80e-6, "rechazo_selectivo": 50e-6},
-                 fallos={"pare_espera": 20, "retroceda_n": 0, "rechazo_selectivo": 0})
-    texto = C.conclusion(r)
-    assert C.mas_rapido(r) == "rechazo_selectivo"
-    assert "El enlace cayó en 20 corridas (Pare y espere)" in texto and "hasta la caída" in texto
-    todos = _resumen({m: 10e-6 for m in MODOS}, fallos={m: 20 for m in MODOS})
-    assert "no llegó completo con ningún modo" in C.conclusion(todos)
-    assert C.mas_rapido(todos) is None
-    uno = _resumen({"pare_espera": 10e-6, "retroceda_n": 20e-6, "rechazo_selectivo": 50e-6},
-                   fallos={"pare_espera": 20, "retroceda_n": 20, "rechazo_selectivo": 0})
-    assert C.mas_rapido(uno) == "rechazo_selectivo"
-    assert C.conclusion(uno).startswith("Rechazo selectivo es el que mejor entrega")
-
-
-# --------------------------------------------------------------------- la pestaña (Tk)
 
 def _abrir(app):
     app.seleccionar("Comparar ARQ")
@@ -502,11 +436,10 @@ def test_comparar_dibuja_todo_el_recorrido_y_marca_cuando_termina_cada_modo(app)
     assert pg.v_tiempo.get().startswith("Tiempo ")
 
 
-def test_comparar_el_mas_rapido_termina_antes_en_la_animacion_y_en_el_promedio(app):
+def test_comparar_el_mas_rapido_termina_antes_en_la_animacion(app):
     pg = _abrir(app)
     tiempos = {m: C.tiempo_total(r) for m, r in pg.corridas.items()}
     assert tiempos["rechazo_selectivo"] < tiempos["pare_espera"]
-    assert C.mas_rapido(pg.resumen) == "rechazo_selectivo"
 
 
 def test_comparar_en_simplex_solo_muestra_el_aviso(app, cambiar):

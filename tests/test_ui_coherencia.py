@@ -11,6 +11,7 @@ from tele_ir_link.ui import hamming_pasos as H
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui import redundancia as R
 from tele_ir_link.ui import transmision as T
+from tele_ir_link.ui.simulacion import simular_parametros
 
 METODOS = ("ninguno", "vrc", "lrc", "crc", "hamming")
 LENTO = pytest.mark.lento
@@ -39,9 +40,10 @@ CLAVES = {BIEN: T.CORRECTA, DETECTA: T.CHECK, CON_ERROR: T.CON_ERROR, CORRIGE: T
 
 def _transmision(caso, metodo, arq):
     tr = T.Transmision()
-    tr.regenerar(P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
+    prm = P.Parametros(P.MEDIO_SIMULACION, 100.0, P.SENTIDO, "sin ruido",
                               P.config_de_ruido("blanco", "sin ruido"), metodo, arq, 4, 12,
-                              P.MENSAJE_DEFECTO, caso=caso))
+                              P.MENSAJE_DEFECTO, caso=caso)
+    tr.cargar(simular_parametros(prm, tr.semilla), prm)
     return tr
 
 
@@ -122,7 +124,7 @@ def test_con_ruido_aleatorio_la_decision_cuadra_con_cada_evento(tipo, metodo, ar
     for semilla in range(4):
         tr.semilla = semilla
         try:
-            tr.regenerar(p)
+            tr.cargar(simular_parametros(p, tr.semilla), p)
         except Exception as error:                      # sin verificación puede no converger
             pytest.fail(f"semilla {semilla}: {error}")
         for k in range(1, len(tr.eventos) + 1):
