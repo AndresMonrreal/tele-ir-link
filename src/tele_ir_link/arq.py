@@ -42,6 +42,7 @@ import heapq
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from tele_ir_link.canal import MEDIOS, Canal, CanalSimulado, ConfigRuido, Sentido
@@ -473,6 +474,9 @@ def transmitir_simulado(mensaje: bytes, modo: str, metodo: str,
 
 EPS_NAK = 1e-12   # tolerancia para decidir si un NAK es de una copia vieja (s)
 
+# (trama enviada, trama que salió del canal o None) -> trama que llega o None si se pierde
+Alterar = Callable[[bytes, "bytes | None"], "bytes | None"]
+
 _NOMBRE_VERIFICACION = {"ninguno": "Sin verificación", "vrc": "VRC", "lrc": "LRC",
                         "checksum": "Checksum", "crc": "CRC", "hamming": "Hamming"}
 
@@ -501,7 +505,8 @@ class _Simulador:
     def __init__(self, mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None,
                  semilla: int | None, medio: str, distancia_m: float | None, sentido: Sentido,
                  ventana: int, tam_fragmento: int, max_reintentos: int,
-                 margen_s: float | None) -> None:
+                 margen_s: float | None, alterar: Alterar | None = None) -> None:
+        self.alterar = alterar
         self.modo = modo
         self.metodo = metodo
         self.sentido = sentido
@@ -700,6 +705,8 @@ class _Simulador:
         self.envio_id[k] += 1
         self.ultimo_envio[k] = s
         recibida = self._por_canal(self.canal_a, self.canal_b, trama)
+        if self.alterar is not None:
+            recibida = self.alterar(trama, recibida)
         self._programar(fin + self.tp, _LLEGA_DATOS, (k, s, trama, recibida, reenvio))
         if self.simplex:
             return
@@ -720,6 +727,8 @@ class _Simulador:
         self.libre[self._clave("b")] = fin
         self._programar(fin, _FIN_TX, ())
         recibida = self._por_canal(self.canal_b, self.canal_a, trama)
+        if self.alterar is not None:
+            recibida = self.alterar(trama, recibida)
         self._programar(fin + self.tp, _LLEGA_RESPUESTA, (r.tipo, r.seq, s, trama, recibida))
 
     def _responder(self, tipo: TipoTrama, seq: int) -> None:
@@ -882,7 +891,7 @@ class _Simulador:
                 estado, desc = Estado.DANADA, f"{nombre} dañado y {self._nombre} no lo detectó"
         else:
             estado, desc = Estado.OK, texto
-        self._registrar(t, s, Direccion.B_A, tipo_ev, seq, estado, desc)
+        self._registrar(t, s, Direccion.B_A, tipo_ev, seq, estado, desc, enviada, recibida)
         if leida is None or not self.activo:
             return
         k = self._resolver(leida.seq)
@@ -989,7 +998,8 @@ def simular(mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None =
             distancia_m: float | None = None, sentido: Sentido = Sentido.DUPLEX,
             ventana: int = VENTANA, tam_fragmento: int = TAM_FRAGMENTO,
             max_reintentos: int = MAX_REINTENTOS,
-            margen_s: float | None = None) -> tuple[bytes, Estadisticas, Escenario]:
+            margen_s: float | None = None,
+            alterar: Alterar | None = None) -> tuple[bytes, Estadisticas, Escenario]:
     """Corre el ARQ ``modo`` en tiempo virtual y devuelve (recibido, estadísticas, escenario).
 
     - ``medio`` y ``distancia_m`` (por defecto la típica del medio) fijan los tiempos de
@@ -999,6 +1009,9 @@ def simular(mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None =
     - Temporizador de cada trama: su transmisión + ida y vuelta + ``margen_s``. Si no se da,
       el margen es lo que tardan una trama y su respuesta (por la ventana en semidúplex).
     - Con la misma ``semilla`` el resultado es siempre el mismo.
+    - ``alterar(enviada, recibida)``: si se da, se llama con cada trama (datos, ACK y NAK) justo
+      después de pasar por el canal y su resultado es lo que llega (None: se pierde). Sirve para
+      meter un daño elegido; sin ella no cambia nada.
 
     Lanza ``EnlaceCaido`` (una ``ConnectionError``) si una trama supera ``max_reintentos``;
     esa excepción trae ``stats`` y ``escenario`` con lo ocurrido hasta ahí.
@@ -1016,7 +1029,7 @@ def simular(mensaje: bytes, modo: str, metodo: str, config: ConfigRuido | None =
         raise ValueError("margen_s no puede ser negativo")
 
     sim = _Simulador(mensaje, modo, metodo, config, semilla, medio, distancia_m, sentido,
-                     ventana, tam_fragmento, max_reintentos, margen_s)
+                     ventana, tam_fragmento, max_reintentos, margen_s, alterar)
     recibido = sim.correr()
     escenario = sim.escenario()
     if sim.error is not None:

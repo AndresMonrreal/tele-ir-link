@@ -381,19 +381,22 @@ def test_seq_del_cable_distinto_del_numero_de_trama():
     assert ya_entra.nota_seq is None                         # 255 todavía cabe en 8 bits
 
 
-def test_la_pestana_senal_avisa_cuando_el_seq_no_coincide(app):
+def test_la_barra_avisa_cuando_el_seq_no_coincide(app):
     mensaje = bytes(range(256)) * 2
-    _, _, esc = simular(mensaje, "retroceda_n", "crc", ConfigRuido(), 1, tam_fragmento=1,
-                        ventana=8, medio="fibra_multimodo")
-    i = next(i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.DATOS and e.seq == 300)
-    app.abrir_senal(E.escena_de_evento(esc, i))
-    app.ruido.rep.cancelar()
-    barra = app.ruido.barra
-    assert "módulo 256" in barra.v_seq.get() and barra.aviso_seq.winfo_manager()
-    i = next(i for i, e in enumerate(esc.eventos) if e.tipo is TipoEvento.DATOS and e.seq == 3)
-    app.abrir_senal(E.escena_de_evento(esc, i))
-    app.ruido.rep.cancelar()
-    assert barra.v_seq.get() == "" and not barra.aviso_seq.winfo_manager()
+    _, stats, esc = simular(mensaje, "retroceda_n", "crc", ConfigRuido(), 1, tam_fragmento=1,
+                            ventana=8, medio="fibra_multimodo")
+
+    def indice(seq):
+        return next(i for i, e in enumerate(esc.eventos)
+                    if e.tipo is TipoEvento.DATOS and e.seq == seq)
+
+    app.transmision.cargar(Resultado(esc, stats, mensaje, Sentido.DUPLEX),
+                           app.columna.parametros())
+    app.abrir_senal(indice(300))
+    barra = app.barra
+    assert "módulo 256" in barra.v_caso.get() and barra.aviso_caso.winfo_manager()
+    app.abrir_senal(indice(3))
+    assert barra.v_caso.get() == "" and not barra.aviso_caso.winfo_manager()
 
 
 # --------------------------------------------------------------------- simulacion.py
@@ -431,9 +434,23 @@ def test_mensaje_vacio():
 # --------------------------------------------------------------------- la pestaña (Tk)
 
 def _esperar(app):
-    app.enlace.esperar_simulacion()
+    app.esperar_simulacion()
     app.update()
-    app.enlace.rep.cancelar()
+    if app.transmision.reproduciendo:
+        app.transmision.alternar()
+
+
+def _lanzar_ya(app):
+    """Simula sin esperar los 120 ms."""
+    if app._debounce is not None:
+        app.after_cancel(app._debounce)
+    app._lanzar()
+
+
+def _cargar(app, resultado):
+    app.transmision.cargar(resultado, app.columna.parametros())
+    if app.transmision.reproduciendo:
+        app.transmision.alternar()
 
 
 def _textos(canvas):
@@ -488,19 +505,18 @@ def test_enlace_caido_muestra_el_aviso_con_el_motivo(app):
     p = _p(config_ruido=ConfigRuido(prob_perdida=0.7), arq="pare_espera")
     res = next(r for s in range(40) if (r := simular_parametros(p, s, max_reintentos=5)).caido)
     pg.mostrar(res)
-    pg.rep.cancelar()
     assert pg.v_aviso.get() == f"Enlace caído: {res.caido}"
     from tele_ir_link.ui import theme
     assert pg.aviso.cget("bg") == theme.ERROR
     pg.cursor, pg._idx_cache = pg.t_total, -1
     pg._dibujar_todo()                                      # dibuja el escenario parcial entero
-    assert pg.v_evento.get() == f"Evento {len(res.escenario.eventos)} de {len(res.escenario.eventos)}"
+    assert pg.v_evento_txt.get() == E.texto_evento(res.escenario, len(res.escenario.eventos))
 
 
 def test_el_estado_del_encabezado_dice_enlace_caido(app):
     p = _p(config_ruido=ConfigRuido(prob_perdida=0.7), arq="pare_espera")
     res = next(r for s in range(40) if (r := simular_parametros(p, s, max_reintentos=5)).caido)
-    app.enlace.mostrar(res)
+    app.transmision.cargar(res, app.columna.parametros())
     assert app.v_estado.get() == "Enlace caído"
 
 
@@ -509,7 +525,6 @@ def test_un_resultado_normal_limpia_el_aviso_de_caida(app):
     _esperar(app)
     sin_ruido = simular_parametros(_p(config_ruido=ConfigRuido(), sentido=Sentido.DUPLEX))
     pg.mostrar(sin_ruido)
-    pg.rep.cancelar()
     from tele_ir_link.ui import theme
     assert pg.v_aviso.get() == "" and pg.aviso.cget("bg") == theme.PAPEL
 
@@ -519,7 +534,6 @@ def test_la_bitacora_marca_detectada_y_no_detectada(app):
     esc, e = _escenario_con("vrc", True)
     from tele_ir_link.arq import Estadisticas
     pg.mostrar(Resultado(esc, Estadisticas(), b"", Sentido.DUPLEX))
-    pg.rep.cancelar()
     k = esc.eventos.index(e) + 1
     pg.cursor, pg._idx_cache = e.t, -1
     pg._dibujar_todo()
@@ -527,7 +541,6 @@ def test_la_bitacora_marca_detectada_y_no_detectada(app):
     assert "no detectada" in _textos(pg.cvb)
     esc2, e2 = _escenario_con("crc", False)
     pg.mostrar(Resultado(esc2, Estadisticas(), b"", Sentido.DUPLEX))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = e2.t, -1
     pg._dibujar_todo()
     assert "detectada" in _textos(pg.cvb) and "no detectada" not in _textos(pg.cvb)
@@ -539,7 +552,6 @@ def test_el_diagrama_marca_la_trama_danada_que_paso_la_verificacion(app):
     esc, e = _escenario_con("vrc", True)
     from tele_ir_link.arq import Estadisticas
     pg.mostrar(Resultado(esc, Estadisticas(), b"", Sentido.DUPLEX))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = e.t, -1       # justo cuando llega la dañada que no se detectó
     pg._dibujar_todo()
     textos = _textos(pg.cvd)
@@ -563,16 +575,16 @@ def test_la_simulacion_corre_en_un_hilo_y_no_bloquea(app, monkeypatch):
         assert soltar.wait(5)
         return original(p, *a, **k)
 
-    from tele_ir_link.ui.tabs import enlace as tab
-    monkeypatch.setattr(tab, "simular_parametros", lenta)
+    from tele_ir_link.ui import app as ventana
+    monkeypatch.setattr(ventana, "simular_parametros", lenta)
     app.columna.v_arq.set("Pare y espere")
     app.columna._emitir()
-    pg._lanzar()                                            # sin esperar los 120 ms
+    _lanzar_ya(app)
     assert empezo.wait(5)
-    assert pg._hilo.is_alive() and pg.esc.modo != "pare_espera"   # la ventana sigue viva
+    assert app._hilo.is_alive() and pg.esc.modo != "pare_espera"   # la ventana sigue viva
     app.update()
     soltar.set()
-    pg.esperar_simulacion()
+    app.esperar_simulacion()
     assert pg.esc.modo == "pare_espera"
 
 
@@ -589,19 +601,19 @@ def test_un_resultado_viejo_no_pisa_al_nuevo(app, monkeypatch):
             assert soltar.wait(5)
         return original(p, *a, **k)
 
-    from tele_ir_link.ui.tabs import enlace as tab
-    monkeypatch.setattr(tab, "simular_parametros", lenta_la_primera)
+    from tele_ir_link.ui import app as ventana
+    monkeypatch.setattr(ventana, "simular_parametros", lenta_la_primera)
     app.columna.v_arq.set("Pare y espere")
     app.columna._emitir()
-    pg._lanzar()                                            # primera, queda esperando
-    primero = pg._hilo
+    _lanzar_ya(app)                                         # primera, queda esperando
+    primero = app._hilo
     app.columna.v_arq.set("Rechazo selectivo")
     app.columna._emitir()
-    pg._lanzar()                                            # segunda: la que vale
-    pg._hilo.join(5)
+    _lanzar_ya(app)                                         # segunda: la que vale
+    app._hilo.join(5)
     soltar.set()
     primero.join(5)
-    pg._recoger()
+    app._recoger()
     assert pg.esc.modo == "rechazo_selectivo"
     assert llamadas == ["pare_espera", "rechazo_selectivo"]
 
@@ -609,36 +621,46 @@ def test_un_resultado_viejo_no_pisa_al_nuevo(app, monkeypatch):
 def test_un_error_al_simular_se_avisa_sin_romper_la_pestana(app, monkeypatch):
     pg = app.enlace
     _esperar(app)
-    from tele_ir_link.ui.tabs import enlace as tab
+    from tele_ir_link.ui import app as ventana
 
     def falla(p, *a, **k):
         raise ValueError("parámetro inválido")
 
-    monkeypatch.setattr(tab, "simular_parametros", falla)
-    pg._lanzar()
-    pg.esperar_simulacion()
+    monkeypatch.setattr(ventana, "simular_parametros", falla)
+    app._lanzar()
+    app.esperar_simulacion()
     assert pg.v_aviso.get() == "No se pudo simular: parámetro inválido"
+    assert app.v_estado.get() == "No se pudo simular"
 
 
 def test_la_camara_lenta_depende_de_la_escala(app, cambiar):
-    pg = app.enlace
+    tr, barra = app.transmision, app.barra
     _esperar(app)
-    assert pg.escala == E.ESCALA_US
-    assert list(pg._factores) == ["× 100 000", "× 500 000", "× 1 000 000", "× 5 000 000"]
-    assert pg.v_factor.get() == "× 500 000"
+    assert tr.escala == E.ESCALA_US
+    assert list(barra.cb_factor.cget("values")) == ["× 100 000", "× 500 000", "× 1 000 000",
+                                                    "× 5 000 000"]
+    assert barra.v_factor.get() == "× 500 000"
     cambiar(medio="infrarrojo", distancia_m=1.0)
     _esperar(app)
-    assert pg.escala.sufijo == "ms" and pg.v_factor.get().startswith("×")
-    assert 0.5 <= pg._duracion() <= 120.0                   # nunca una espera de horas
-    pg.v_factor.set(list(pg._factores)[0])
-    pg._al_cambiar_factor()
-    assert pg.rep.duracion == pg._duracion()
+    assert tr.escala.sufijo == "ms" and barra.v_factor.get().startswith("×")
+    assert 0.5 <= tr.duracion_real <= 120.0                 # nunca una espera de horas
+    rapida = list(barra.cb_factor.cget("values"))[0]
+    barra.v_factor.set(rapida)
+    barra._al_cambiar_factor()
+    assert tr.seg_por_marca == E.rotulos_factor(tr.escala)[rapida]
 
 
-def test_reiniciar_repite_el_mismo_escenario(app):
-    pg = app.enlace
+def test_reiniciar_pasa_a_la_semilla_siguiente_y_la_misma_repite(app):
+    tr = app.transmision
     _esperar(app)
-    esc = pg.esc
+    semilla, eventos = tr.semilla, list(tr.eventos)
+    assert app.barra.v_semilla.get() == f"Semilla {semilla}"
+    app.columna._emitir()
+    app._lanzar()                                           # mismos parámetros y semilla
+    app.esperar_simulacion()
+    assert tr.eventos == eventos
     app.reiniciar()
-    pg.rep.cancelar()
-    assert pg.esc is esc and pg.rep.progreso == 0.0
+    app.esperar_simulacion()
+    assert tr.semilla == semilla + 1 and tr.k == 0 and tr.reproduciendo
+    assert app.barra.v_semilla.get() == f"Semilla {semilla + 1}"
+    assert tr.eventos != eventos

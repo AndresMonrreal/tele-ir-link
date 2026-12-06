@@ -73,8 +73,16 @@ def test_el_escenario_cumple_el_formato(modo, sentido, semilla):
             assert e.tipo in (TipoEvento.ACK, TipoEvento.NAK)
             assert e.direccion is Direccion.B_A
             assert e.estado in (Estado.OK, Estado.DANADA, Estado.PERDIDA)
-            assert e.enviada is None and e.recibida is None
-            assert e.t_salida >= 0 and ack_len > 0
+            tipo = TipoTrama.ACK if e.tipo is TipoEvento.ACK else TipoTrama.NACK
+            assert e.enviada == armar_trama(e.seq, tipo, b"", "crc")   # como salió de B
+            assert len(e.enviada) == ack_len
+            if e.estado is Estado.PERDIDA:
+                assert e.recibida is None
+            elif e.estado is Estado.DANADA:
+                assert e.recibida != e.enviada and leer_trama(e.recibida, "crc") is None
+            else:
+                assert e.recibida == e.enviada
+            assert e.t_salida >= 0
 
 
 @pytest.mark.parametrize("modo", MODOS)
@@ -565,4 +573,32 @@ def test_con_enlace_caido_el_ultimo_temporizador_no_reenvia():
     assert not [e for e in esc.eventos if e.tipo is TipoEvento.DATOS
                 and e.t_salida >= ultimo.t - EPS]       # pero ya no sale nada
     assert caida.value.stats.tiempo_total_s == pytest.approx(ultimo.t)
+
+
+# --------------------------------------------------------------- alterar (daño elegido)
+
+@pytest.mark.parametrize("modo", MODOS)
+def test_alterar_ve_cada_trama_y_manda_sobre_lo_que_llega(modo):
+    vistas = []
+
+    def mirar(enviada, recibida):
+        vistas.append((enviada, recibida))
+        return recibida
+
+    _, _, base = _simular(modo, RUIDOSO, 2)
+    _, _, con = _simular(modo, RUIDOSO, 2, alterar=mirar)
+    assert con.eventos == base.eventos                      # devolver lo mismo no cambia nada
+    con_bytes = [e for e in con.eventos if e.enviada is not None]
+    assert sorted(v[0] for v in vistas) == sorted(e.enviada for e in con_bytes)
+
+    def perder_la_primera(enviada, recibida, hecho=[]):
+        if not hecho and enviada[2] == TipoTrama.DATOS and enviada[1] == 1:
+            hecho.append(True)
+            return None
+        return recibida
+
+    recibido, stats, esc = _simular(modo, None, 1, alterar=perder_la_primera)
+    primera = next(e for e in esc.eventos if e.tipo is TipoEvento.DATOS and e.seq == 1)
+    assert primera.estado is Estado.PERDIDA and primera.recibida is None
+    assert recibido == MENSAJE and stats.retransmisiones >= 1
 

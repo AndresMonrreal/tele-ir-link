@@ -1,4 +1,4 @@
-"""Columna izquierda: ruido, retardo, protocolo y mensaje."""
+"""Columna izquierda: caso, ruido, retardo, protocolo y mensaje."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
-from tele_ir_link.canal import MEDIOS
+from tele_ir_link.canal import MEDIOS, ConfigRuido
 from tele_ir_link.tramas import METODOS
-from tele_ir_link.ui import theme
+from tele_ir_link.ui import casos, theme
 from tele_ir_link.ui import parametros as P
 from tele_ir_link.ui.tabs.base import al_girar_rueda, desplazar
 
@@ -25,6 +25,7 @@ class Columna(tk.Frame):
         self.al_cambiar = al_cambiar
         self._construyendo = True
 
+        self.v_caso = tk.StringVar(value=casos.NOMBRES_CASO[casos.ALEATORIO])
         self.v_tipo_ruido = tk.StringVar(value=P.TIPOS_RUIDO[P.TIPO_RUIDO_DEFECTO])
         self.v_ruido = tk.StringVar(value=P.RUIDO_DEFECTO.capitalize())
         self.v_retardo = tk.StringVar(value=P.NOMBRES_RETARDO[P.RETARDO_DEFECTO])
@@ -61,10 +62,12 @@ class Columna(tk.Frame):
         c = self.cuerpo
         self._titulo(c, "Canal", pady=(24, 8))
 
-        self._fila_combo(c, "Tipo de ruido", self.v_tipo_ruido, list(P.TIPOS_RUIDO.values()),
+        self._fila_combo(c, "Caso", self.v_caso, list(casos.NOMBRES_CASO.values()),
                          self._emitir)
-        self._fila_combo(c, "Nivel", self.v_ruido, [n.capitalize() for n in P.NIVELES],
-                         self._emitir)
+        self.cb_tipo = self._fila_combo(c, "Tipo de ruido", self.v_tipo_ruido,
+                                        list(P.TIPOS_RUIDO.values()), self._emitir)
+        self.cb_nivel = self._fila_combo(c, "Nivel", self.v_ruido,
+                                         [n.capitalize() for n in P.NIVELES], self._emitir)
         self._fila_combo(c, "Retardo", self.v_retardo, list(P.NOMBRES_RETARDO.values()),
                          self._emitir)
 
@@ -116,7 +119,7 @@ class Columna(tk.Frame):
                  anchor="w").pack(fill="x", padx=MARGEN, pady=pady)
 
     def _fila_combo(self, c: tk.Misc, etiqueta: str, var: tk.StringVar, valores: list[str],
-                    cmd: Callable[[], None], pady: tuple[int, int] = (0, 0)) -> None:
+                    cmd: Callable[[], None], pady: tuple[int, int] = (0, 0)) -> ttk.Combobox:
         fila = tk.Frame(c, bg=theme.PANEL)
         fila.pack(fill="x", padx=MARGEN, pady=pady)
         tk.Label(fila, text=etiqueta, font=self.f.etiqueta, fg=theme.TINTA2,
@@ -127,6 +130,7 @@ class Columna(tk.Frame):
         cb.pack(side="right")
         cb.bind("<<ComboboxSelected>>", lambda _e: (cb.selection_clear(), cmd()))
         tk.Frame(c, bg=theme.REGLA, height=1).pack(fill="x", padx=MARGEN)
+        return cb
 
     def _fila_spin(self, c: tk.Misc, etiqueta: str, var: tk.StringVar, unidad: str) -> None:
         fila = tk.Frame(c, bg=theme.PANEL)
@@ -167,16 +171,24 @@ class Columna(tk.Frame):
         except ValueError:
             return defecto
 
+    def caso(self) -> str:
+        return next(k for k, n in casos.NOMBRES_CASO.items() if n == self.v_caso.get())
+
     def parametros(self) -> P.Parametros:
+        caso = self.caso()
         tipo = next(k for k, n in P.TIPOS_RUIDO.items() if n == self.v_tipo_ruido.get())
         nivel = self.v_ruido.get().lower()
         retardo = next(k for k, n in P.NOMBRES_RETARDO.items() if n == self.v_retardo.get())
         mensaje, recortado = P.limitar_mensaje(self.texto.get("1.0", "end-1c"))
+        if caso == casos.ALEATORIO:
+            config = P.config_de_ruido(tipo, nivel)
+        else:                                  # el daño lo pone el caso: ruido apagado
+            nivel, config = "sin ruido", ConfigRuido()
         return P.Parametros(
             medio=P.MEDIO_SIMULACION,
             distancia_m=P.DISTANCIA_RETARDO[retardo],
-            sentido=P.SENTIDO, ruido=nivel, config_ruido=P.config_de_ruido(tipo, nivel),
-            tipo_ruido=tipo, retardo=retardo,
+            sentido=P.SENTIDO, ruido=nivel, config_ruido=config,
+            tipo_ruido=tipo, retardo=retardo, caso=caso,
             deteccion=next(k for k, n in P.NOMBRES_DETECCION.items()
                            if n == self.v_deteccion.get()),
             arq=next(k for k, n in P.NOMBRES_ARQ.items() if n == self.v_arq.get()),
@@ -188,6 +200,9 @@ class Columna(tk.Frame):
     def _emitir(self) -> None:
         if self._construyendo:
             return
+        estado = "readonly" if self.caso() == casos.ALEATORIO else "disabled"
+        for cb in (self.cb_tipo, self.cb_nivel):
+            cb.configure(state=estado)
         p = self.parametros()
         calc = P.calcular_canal(MEDIOS[p.medio], p.distancia_m,
                                 P.tamano_trama(p.fragmento, p.deteccion))

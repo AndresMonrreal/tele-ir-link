@@ -1,37 +1,31 @@
-"""Pestaña "Enlace": diagrama espacio-tiempo, reproducción, cifras, fragmentos y bitácora.
+"""Pestaña "Enlace": diagrama espacio-tiempo, cifras, fragmentos y bitácora.
 
 Solo dibuja y solo lee un ``Escenario`` (eventos.py). La geometría y los conteos están en
-ui/enlace.py. El escenario sale de ``arq.simular`` con los parámetros de la columna
-(ui/simulacion.py); se calcula en un hilo para no congelar la ventana.
+ui/enlace.py. El escenario y el reloj son los de la transmisión común (ui/transmision.py); los
+controles están en la barra de arriba.
 """
 
 from __future__ import annotations
 
 import math
-import queue
-import threading
-import time
 import tkinter as tk
 from tkinter import font as tkfont
-from tkinter import ttk
 from typing import Callable
 
 from tele_ir_link.canal import Sentido
 from tele_ir_link.ui import theme
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.eventos import Escenario, Estado, Evento, TipoEvento
-from tele_ir_link.ui.parametros import Parametros
-from tele_ir_link.ui.simulacion import Resultado, simular_parametros
-from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable
-from tele_ir_link.ui.tabs.osciloscopio import Reproductor
+from tele_ir_link.ui.simulacion import Resultado
+from tele_ir_link.ui.tabs.base import PaginaDesplazable
+from tele_ir_link.ui.transmision import Transmision
 
 ANCHO_PAGINA = 1135
-ALTO_PAGINA = 903
+ALTO_PAGINA = 866
 FILAS_BITACORA = 12
+FILAS_MINIMAS = 5              # en pantallas bajas se muestran menos, para ver la del evento
+Y_FILAS = 578                  # donde empiezan las filas de la bitácora (en la página)
 X_SEQ, X_DESC = 236, 262       # columnas "Seq" y "Qué pasó" de la bitácora
-ESPERA_PARAMETROS_MS = 120     # al arrastrar la distancia no se simula en cada paso
-SONDEO_MS = 30
-AVISO_SIMULANDO_S = 0.15       # "Simulando…" solo si tarda más que esto
 NOTA_SENTIDO = {
     Sentido.SIMPLEX: "Simplex: solo A → B, sin ACK ni NAK; lo dañado o perdido no se repone",
     Sentido.SEMIDUPLEX: "Semidúplex: A y B comparten el medio y no transmiten a la vez",
@@ -43,41 +37,35 @@ def _pct(x: float) -> str:
 
 
 class PestanaEnlace(PaginaDesplazable):
-    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes,
-                 abrir_senal: Callable[[object], None],
-                 al_estado: Callable[[str], None] = lambda _t: None,
-                 al_resultado: Callable[[Resultado], None] = lambda _r: None) -> None:
+    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes, transmision: Transmision,
+                 abrir_senal: Callable[[int], None]) -> None:
         super().__init__(master, ANCHO_PAGINA, ALTO_PAGINA)
         self.f = fuentes
-        self.abrir_senal = abrir_senal
-        self.al_estado = al_estado
-        self.al_resultado = al_resultado              # avisa a las demás pestañas (Señal)
-        self.p: Parametros | None = None
+        self.tr = transmision
+        self.abrir_senal = abrir_senal                # recibe el índice del evento
         self.esc: Escenario = Escenario([], b"", 1, "crc", "retroceda_n", 1,
                                         "par_trenzado_utp", 100.0)   # vacío hasta simular
         self.res: Resultado | None = None
         self.escala = E.ESCALA_US
         self.t_total = E.duracion_total(self.esc)
         self.cursor = 0.0                             # s
+        self._paso: tuple[float, int] | None = None   # (instante, evento) del reloj común
         self._idx_cache = -1
         self._link: int | None = None                 # envío de DATOS que abre el enlace
         self._rotulos: dict[str, list[tuple[float, float]]] = {}
         self._simplex = False
-        self._seg_por_marca = E.SEG_POR_MARCA_DEFECTO
-        # simulación en un hilo: el hilo solo deja el resultado en la cola; Tk lo recoge
-        self._cola: queue.Queue[tuple[int, Resultado | BaseException]] = queue.Queue()
-        self._hilo: threading.Thread | None = None
-        self._gen = 0                                 # la simulación más reciente que se pidió
-        self._aplicada = 0                            # la última que ya se puso en pantalla
-        self._debounce: str | None = None
-        self._sondeo: str | None = None
-        self._inicio_simulacion = 0.0
+        self._filas = FILAS_BITACORA
         self._construir()
-        self.rep = Reproductor(self, self._al_progreso, self._iconos, self._duracion())
-        self.bind("<Map>", self._al_mostrar)
-        self.bind("<Unmap>", self._al_ocultar)
+        self.lienzo.bind("<Configure>", self._al_cambiar_alto, add="+")
         self._dibujar_leyenda()
         self._dibujar_todo()
+
+    def _al_cambiar_alto(self, e: tk.Event) -> None:
+        """La bitácora muestra las filas que caben: la última, la del evento, siempre se ve."""
+        filas = min(max((e.height - Y_FILAS) // 23, FILAS_MINIMAS), FILAS_BITACORA)
+        if filas != self._filas:
+            self._filas, self._idx_cache = filas, -1
+            self._dibujar_todo()
 
     # ------------------------------------------------------------------ widgets
     def _p(self, widget: tk.Widget, x: float, y: float) -> None:
@@ -103,116 +91,44 @@ class PestanaEnlace(PaginaDesplazable):
         self.cvd = tk.Canvas(w, width=1112, height=270, bg=theme.PAPEL, highlightthickness=0)
         self._p(self.cvd, 304, 100)
 
-        self.b_ant = BotonIcono(w, "anterior", lambda: self._saltar(-1))
-        self.b_play = BotonIcono(w, "pausa", self._alternar, activo=True)
-        self.b_sig = BotonIcono(w, "siguiente", lambda: self._saltar(1))
-        self._p(self.b_ant, 304, 378)
-        self._p(self.b_play, 342, 378)
-        self._p(self.b_sig, 380, 378)
-        self.v_evento = tk.StringVar()
-        self.v_evento_txt = tk.StringVar()
-        tk.Label(w, textvariable=self.v_evento, font=self.f.cuerpo_medio, fg=theme.TINTA,
-                 bg=theme.PAPEL).place(in_=w, x=430 - 281, y=378 - 57, height=34)
-        tk.Label(w, textvariable=self.v_evento_txt, font=self.f.cuerpo, fg=theme.TINTA2,
-                 bg=theme.PAPEL).place(in_=w, x=543 - 281, y=378 - 57, height=34)
-        tk.Label(w, text="Cámara lenta", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL).place(in_=w, x=1206 - 281, y=378 - 57, height=34)
-        self.v_factor = tk.StringVar()
-        self.cb_factor = ttk.Combobox(w, textvariable=self.v_factor, state="readonly",
-                                      font=self.f.etiqueta, width=14)
-        self.cb_factor.place(in_=w, x=1296 - 281, y=382 - 57, width=120, height=26)
-        self.cb_factor.bind("<<ComboboxSelected>>", self._al_cambiar_factor)
-        self.rueda_a_la_pagina(self.cb_factor)
-        self._poner_factores()
+        self.v_evento_txt = tk.StringVar()      # qué pasó en el evento actual
+        tk.Label(w, textvariable=self.v_evento_txt, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL, anchor="w").place(in_=w, x=304 - 281, y=372 - 57, height=24)
 
         self.cvf = tk.Canvas(w, width=1112, height=64, bg=theme.PAPEL, highlightthickness=0)
-        self._p(self.cvf, 304, 440)
+        self._p(self.cvf, 304, 402)
         self.cvm = tk.Canvas(w, width=1112, height=114, bg=theme.PAPEL, highlightthickness=0)
-        self._p(self.cvm, 304, 515)
+        self._p(self.cvm, 304, 477)
         self.cvb = tk.Canvas(w, width=1112, height=324, bg=theme.PAPEL, highlightthickness=0)
-        self._p(self.cvb, 304, 628)
+        self._p(self.cvb, 304, 590)
         self.cvb.bind("<Button-1>", self._clic_bitacora)
 
     # ------------------------------------------------------------------ datos
-    def actualizar(self, p: Parametros) -> None:
-        """Parámetros nuevos de la columna: se simula (en un hilo) tras una breve espera."""
-        self.p = p
-        if self._debounce is not None:
-            self.after_cancel(self._debounce)
-        self._debounce = self.after(ESPERA_PARAMETROS_MS, self._lanzar)
-
-    def _lanzar(self) -> None:
-        """Pide la simulación con los parámetros actuales; las anteriores quedan obsoletas."""
-        self._debounce = None
-        if self.p is None:
-            return
-        self._gen += 1
-        gen, p = self._gen, self.p
-
-        def trabajo() -> None:
-            try:
-                self._cola.put((gen, simular_parametros(p)))
-            except BaseException as error:           # se muestra en el hilo de Tk
-                self._cola.put((gen, error))
-
-        self._inicio_simulacion = time.monotonic()
-        self._hilo = threading.Thread(target=trabajo, daemon=True)
-        self._hilo.start()
-        if self._sondeo is None:
-            self._sondeo = self.after(SONDEO_MS, self._sondear)
-
-    def _sondear(self) -> None:
-        self._sondeo = None
-        self._recoger()
-        if self._aplicada == self._gen:
-            return
-        if time.monotonic() - self._inicio_simulacion > AVISO_SIMULANDO_S:
-            self._poner_aviso("Simulando…")
-        self._sondeo = self.after(SONDEO_MS, self._sondear)
-
-    def _recoger(self) -> None:
-        """Pone en pantalla el resultado de la simulación más reciente, si ya llegó."""
-        while True:
-            try:
-                gen, salida = self._cola.get_nowait()
-            except queue.Empty:
-                return
-            if gen != self._gen:
-                continue                              # de parámetros que ya cambiaron
-            self._aplicada = gen
-            if isinstance(salida, BaseException):
-                self._poner_aviso(f"No se pudo simular: {salida}", error=True)
-            else:
-                self.mostrar(salida)
-
-    def esperar_simulacion(self) -> None:
-        """Termina ahora lo pendiente (para las pruebas y para dejar la vista al día)."""
-        if self._debounce is not None:
-            self.after_cancel(self._debounce)
-            self._lanzar()
-        if self._hilo is not None:
-            self._hilo.join()
-        self._recoger()
-        if self._sondeo is not None and self._aplicada == self._gen:
-            self.after_cancel(self._sondeo)
-            self._sondeo = None
-
     def mostrar(self, res: Resultado) -> None:
-        """Pone un resultado de la simulación en pantalla y arranca la reproducción."""
+        """Pone una simulación en pantalla, desde el inicio."""
         self.res = res
         self.esc = res.escenario
         self._simplex = res.simplex
         self.escala = E.escala_de(self.esc)
         self.t_total = E.duracion_total(self.esc)
         self.cursor = 0.0
+        self._paso = None
         self._idx_cache = -1
-        self._poner_factores()
         self._poner_avisos(res)
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
-        if res.caido:
-            self.al_estado("Enlace caído")
-        self.al_resultado(res)
+        self._dibujar_todo()
+
+    def refrescar(self) -> None:
+        """Se pone al día con el reloj común."""
+        if self.tr.resultado is None:
+            return
+        if self.tr.resultado is not self.res:
+            self.mostrar(self.tr.resultado)
+        self.cursor = self.tr.t
+        self._paso = (self.tr.t, self.tr.k)
+        self._dibujar_todo()
+
+    def avisar_error(self, texto: str) -> None:
+        self._poner_aviso(texto, error=True)
 
     def _poner_avisos(self, res: Resultado) -> None:
         if res.caido:
@@ -231,84 +147,21 @@ class PestanaEnlace(PaginaDesplazable):
         self.aviso.configure(bg=theme.ERROR if error else theme.PAPEL,
                              fg=theme.PAPEL if error else theme.TINTA2)
 
-    # ------------------------------------------------------------------ cámara lenta
-    def _poner_factores(self) -> None:
-        """Los rótulos "× N" dependen de la marca: N = segundos reales por marca / duración."""
-        self._factores = E.rotulos_factor(self.escala)
-        self.cb_factor.configure(values=list(self._factores))
-        rotulo = next((r for r, seg in self._factores.items() if seg == self._seg_por_marca),
-                      list(self._factores)[1])
-        self.v_factor.set(rotulo)
-
-    def _duracion(self) -> float:
-        """Segundos de reproducción: marcas del escenario por segundos por marca (con tope)."""
-        return E.duracion_reproduccion(self.escala, self.t_total, self._seg_por_marca)
-
-    def _al_cambiar_factor(self, _e: object = None) -> None:
-        self._seg_por_marca = self._factores[self.v_factor.get()]
-        self.rep.duracion = self._duracion()
-
-    def reiniciar(self) -> None:
-        """Botón "Reiniciar transmisión": vuelve al inicio y reproduce."""
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
-
-    # ------------------------------------------------------------------ reproducción
-    def _al_progreso(self, progreso: float) -> None:
-        self.cursor = progreso * self.t_total
-        self._dibujar_todo()
-
-    def _alternar(self) -> None:
-        if self.rep.progreso >= 1.0:
-            self.reiniciar()
-        else:
-            self.rep.alternar()
-
-    def _saltar(self, delta: int) -> None:
-        k = E.indice_evento(self.esc, self.cursor)
-        nuevo = max(0, min(k + delta, len(self.esc.eventos)))
-        t = 0.0 if nuevo == 0 else self.esc.eventos[nuevo - 1].t
-        self.rep.saltar(t / self.t_total if self.t_total else 0.0)
-
-    def _iconos(self) -> None:
-        self.b_play.poner_icono("pausa" if self.rep.reproduciendo else "play")
-        k = E.indice_evento(self.esc, self.cursor)
-        self.b_ant.habilitar(k > 0)
-        self.b_sig.habilitar(k < len(self.esc.eventos))
-        final = "Completo"
-        if self.res is not None and not self.esc.es_demo and self.esc.total:
-            if self.res.caido:
-                final = "Enlace caído"
-            elif not E.veredicto_mensaje(self.esc.mensaje, self.res.recibido)[0]:
-                final = "Completo, con errores"
-        self.al_estado("Transmitiendo" if self.rep.reproduciendo else
-                       (final if self.rep.progreso >= 1.0 else "En pausa"))
-
-    def _al_mostrar(self, e: tk.Event) -> None:
-        if e.widget is not self:
-            return
-        if not self.rep.iniciado:
-            self.reiniciar()
-        else:
-            self.rep.reanudar()
-            self._iconos()
-
-    def _al_ocultar(self, e: tk.Event) -> None:
-        if e.widget is self:
-            self.rep.cancelar()
-
     # ------------------------------------------------------------------ dibujo
     def _dibujar_todo(self) -> None:
         self._dibujar_diagrama()
-        k = E.indice_evento(self.esc, self.cursor)
+        # al saltar con anterior / siguiente manda el número de evento, no el instante: dos
+        # eventos pueden ocurrir a la vez
+        if self._paso is not None and self._paso[0] == self.cursor:
+            k = self._paso[1]
+        else:
+            k = E.indice_evento(self.esc, self.cursor)
         if k != self._idx_cache:             # lo demás solo cambia cuando ocurre un evento
             self._idx_cache = k
             self._dibujar_cifras(k)
             self._dibujar_fragmentos()
             self._dibujar_bitacora(k)
-            self.v_evento.set(f"Evento {k} de {len(self.esc.eventos)}")
-            self.v_evento_txt.set(E.texto_evento(self.esc, k))
-            self._iconos()
+            self.v_evento_txt.set(E.texto_evento(self.esc, k) if self.res else "")
 
     def _dibujar_leyenda(self) -> None:
         cv = self.leyenda
@@ -413,8 +266,9 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_text(0, y + 13, text=sub, anchor="w", fill=theme.TINTA2,
                            font=self.f.etiqueta)
 
-        # cursor
-        cv.create_line(xc, 30, xc, 246, fill=theme.TINTA, width=1.5)
+        # cursor; los rótulos quedan encima para que la línea no los tache
+        cv.create_line(xc, 30, xc, 246, fill=theme.TINTA, width=1.5, tags=("cursor",))
+        cv.tag_raise("rotulo")
         etiqueta = sc.texto(self.cursor)
         ancho = self.f.dato.measure(etiqueta) + 16
         cv.create_rectangle(xc - ancho / 2, 246, xc + ancho / 2, 266, fill=theme.RESALTADOR,
@@ -509,8 +363,8 @@ class PestanaEnlace(PaginaDesplazable):
         texto = f"{ev.tipo.value} {ev.seq}{marca}"
         x_texto = a[0] + (b[0] - a[0]) / 2 if perdida else b[0]
         if self._hay_sitio(x_texto, texto, "center"):
-            cv.create_text(x_texto, 48, text=texto, fill=color if llego else theme.PERDIDA,
-                           font=self.f.etiqueta_medio)
+            self._escribir_rotulo(x_texto, 48, text=texto, fill=color if llego else theme.PERDIDA,
+                                  font=self.f.etiqueta_medio)
 
     def _hay_sitio(self, x: float, texto: str, ancla: str, fila: str = "respuestas",
                    fuente: tkfont.Font | None = None) -> bool:
@@ -537,7 +391,15 @@ class PestanaEnlace(PaginaDesplazable):
                 color: str) -> None:
         """Dibuja un rótulo centrado en ``x`` si hay sitio en su fila (ver ``_hay_sitio``)."""
         if self._hay_sitio(x, texto, "center", fila, fuente):
-            self.cvd.create_text(x, y, text=texto, fill=color, font=fuente)
+            self._escribir_rotulo(x, y, text=texto, fill=color, font=fuente)
+
+    def _escribir_rotulo(self, x: float, y: float, **opciones) -> None:
+        """Un texto del diagrama con fondo blanco, marcado para subirlo sobre el cursor."""
+        cv = self.cvd
+        texto = cv.create_text(x, y, tags=("rotulo",), **opciones)
+        fondo = cv.create_rectangle(*cv.bbox(texto), fill=theme.PAPEL, outline="",
+                                    tags=("rotulo",))
+        cv.tag_lower(fondo, texto)
 
     def _temporizador(self, ev: Evento, off: float, xc: float) -> None:
         """Marca "temporizador N" sobre la línea de A, en el instante en que vence."""
@@ -551,8 +413,8 @@ class PestanaEnlace(PaginaDesplazable):
                        else theme.PAPEL, outline=color, width=2)
         texto = f"temporizador {ev.seq}"
         if self._hay_sitio(x - 9, texto, "e"):
-            cv.create_text(x - 9, 46, text=texto, anchor="e", fill=color,
-                           font=self.f.etiqueta_medio)
+            self._escribir_rotulo(x - 9, 46, text=texto, anchor="e", fill=color,
+                                  font=self.f.etiqueta_medio)
 
     def _dibujar_cifras(self, k: int) -> None:
         cv = self.cvf
@@ -668,7 +530,7 @@ class PestanaEnlace(PaginaDesplazable):
             cv.create_text(x, 33, text=texto, anchor=anchor, fill=theme.TINTA2,
                            font=self.f.etiqueta)
         cv.create_line(0, 44, 1112, 44, fill=theme.TINTA)
-        filas = esc.eventos[max(0, k - FILAS_BITACORA):k]
+        filas = esc.eventos[max(0, k - self._filas):k]
         for i, ev in enumerate(filas):
             y0 = 45 + 23 * i
             actual = i == len(filas) - 1
@@ -726,4 +588,4 @@ class PestanaEnlace(PaginaDesplazable):
 
     def _clic_bitacora(self, e: tk.Event) -> None:
         if self._link is not None and e.y < 28 and e.x > 800:
-            self.abrir_senal(E.escena_de_evento(self.esc, self._link))
+            self.abrir_senal(self._link)

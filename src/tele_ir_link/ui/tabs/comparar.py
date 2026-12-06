@@ -1,9 +1,11 @@
 """Pestaña "Comparar ARQ": los tres modos sobre el mismo enlace, lado a lado.
 
-Arriba, tres diagramas espacio-tiempo con la misma escala y un solo cursor: se ve cuál termina
-primero. Abajo, una tarjeta por modo y una conclusión. Lo animado es **una corrida** (misma
-semilla para los tres); las tarjetas y la conclusión son el **promedio de varias corridas**
-y lo dicen. Ambos cálculos corren en un hilo (ui/comparar.py) para no congelar la ventana.
+Arriba, tres diagramas espacio-tiempo con la misma escala y el cursor del reloj común: se ve
+cuál termina primero. Lo animado es **la transmisión** (misma semilla para los tres; el carril
+del modo de la columna es el mismo resultado que muestra el Enlace). Abajo, con ruido aleatorio,
+una tarjeta por modo y una conclusión con el **promedio de varias corridas**. Con un caso de
+daño elegido las tarjetas se ocultan: ese promedio no incluye el daño. Ambos cálculos corren en
+un hilo (ui/comparar.py) para no congelar la ventana.
 
 Solo se calcula cuando la pestaña está a la vista o al abrirla, no cada vez que se arrastra la
 columna con otra pestaña abierta. En simplex no hay nada que comparar: solo un aviso.
@@ -14,27 +16,26 @@ from __future__ import annotations
 import math
 import queue
 import threading
-import time
 import tkinter as tk
-from tkinter import ttk
+from typing import Callable
 
 from tele_ir_link.arq import MODOS
 from tele_ir_link.experimentos import ResumenModo
 from tele_ir_link.eventos import Estado, TipoEvento
-from tele_ir_link.ui import comparar as C
+from tele_ir_link.ui import casos, comparar as C
 from tele_ir_link.ui import enlace as E
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.parametros import NOMBRES_ARQ, Parametros, formato_tiempo
 from tele_ir_link.ui.simulacion import Resultado
-from tele_ir_link.ui.tabs.base import BotonIcono, PaginaDesplazable
-from tele_ir_link.ui.tabs.osciloscopio import Reproductor
+from tele_ir_link.ui.tabs.base import PaginaDesplazable
+from tele_ir_link.ui.transmision import Transmision
 
 ANCHO_PAGINA = 1135
-ALTO_PAGINA = 903
+ALTO_PAGINA = 880
 X0 = 23                          # margen izquierdo de la página
 ANCHO = 1112
 ALTO_DIAGRAMA = 152
-Y_DIAGRAMAS = 96
+Y_DIAGRAMAS = 52
 Y_A, Y_B = 50, 104               # líneas de A y B en cada mini diagrama
 Y_TARJETAS = Y_DIAGRAMAS + 3 * (ALTO_DIAGRAMA + 8) + 12
 ALTO_TARJETA = 212
@@ -49,9 +50,12 @@ def _y(y: float) -> float:
 
 
 class PestanaComparar(PaginaDesplazable):
-    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes) -> None:
+    def __init__(self, master: tk.Misc, fuentes: theme.Fuentes, transmision: Transmision,
+                 al_corridas: Callable[[], None] = lambda: None) -> None:
         super().__init__(master, ANCHO_PAGINA, ALTO_PAGINA)
         self.f = fuentes
+        self.tr = transmision
+        self.al_corridas = al_corridas                 # el reloj puede tener que alargarse
         self.p: Parametros | None = None
         self.corridas: dict[str, Resultado] = {}       # lo que se anima: una corrida por modo
         self.resumen: dict[str, ResumenModo] | None = None   # el promedio (tarjetas)
@@ -59,7 +63,6 @@ class PestanaComparar(PaginaDesplazable):
         self.escala = E.ESCALA_US
         self.t_total = 0.0                             # el modo que más tarda
         self.cursor = 0.0                              # s
-        self._seg_por_marca = E.SEG_POR_MARCA_DEFECTO
         self._sucio = False                            # hay parámetros sin calcular
         self._cola: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self._hilos: list[threading.Thread] = []
@@ -68,9 +71,7 @@ class PestanaComparar(PaginaDesplazable):
         self._sondeo: str | None = None
         self._pendientes = 0                           # fases del cálculo que faltan
         self._construir()
-        self.rep = Reproductor(self, self._al_progreso, self._iconos, 1.0)
         self.bind("<Map>", self._al_mostrar)
-        self.bind("<Unmap>", self._al_ocultar)
         self._dibujar_todo()
 
     # ------------------------------------------------------------------ widgets
@@ -85,21 +86,6 @@ class PestanaComparar(PaginaDesplazable):
 
         self.c = tk.Frame(w, bg=theme.PAPEL, width=ANCHO_PAGINA, height=ALTO_PAGINA)
         self.c.place(x=0, y=0)
-        self.b_play = BotonIcono(self.c, "pausa", self._alternar, activo=True)
-        self.b_play.place(x=X0, y=50)
-        self.v_tiempo = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_tiempo, font=self.f.cuerpo_medio, fg=theme.TINTA,
-                 bg=theme.PAPEL).place(x=70, y=50, height=34)
-        tk.Label(self.c, text="Cámara lenta", font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL).place(x=925, y=50, height=34)
-        self.v_factor = tk.StringVar()
-        self.cb_factor = ttk.Combobox(self.c, textvariable=self.v_factor, state="readonly",
-                                      font=self.f.etiqueta, width=14)
-        self.cb_factor.place(x=1015, y=54, width=120, height=26)
-        self.cb_factor.bind("<<ComboboxSelected>>", self._al_cambiar_factor)
-        self.rueda_a_la_pagina(self.cb_factor)
-        self._poner_factores()
-
         self.cvs: dict[str, tk.Canvas] = {}
         self.tarjetas: dict[str, tk.Canvas] = {}
         for i, modo in enumerate(MODOS):
@@ -112,27 +98,40 @@ class PestanaComparar(PaginaDesplazable):
             ta.place(x=X0 + i * (ANCHO_TARJETA + 16), y=Y_TARJETAS)
             self.tarjetas[modo] = ta
         self.v_conclusion = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_conclusion, font=self.f.cuerpo_medio,
-                 fg=theme.TINTA, bg=theme.PAPEL, justify="left", anchor="w",
-                 wraplength=ANCHO).place(x=X0, y=Y_TARJETAS + ALTO_TARJETA + 16)
+        self.l_conclusion = tk.Label(
+            self.c, textvariable=self.v_conclusion, font=self.f.cuerpo_medio, fg=theme.TINTA,
+            bg=theme.PAPEL, justify="left", anchor="w", wraplength=ANCHO)
         # el título y el aviso van encima del contenedor, que ocupa toda la página
         tk.Label(w, text="Comparar ARQ", font=self.f.titulo, fg=theme.TINTA,
                  bg=theme.PAPEL).place(x=X0, y=13)
+        self.v_tiempo = tk.StringVar()
+        tk.Label(w, textvariable=self.v_tiempo, font=self.f.cuerpo_medio, fg=theme.TINTA,
+                 bg=theme.PAPEL).place(x=X0 + ANCHO, y=13, anchor="ne")
         self.v_aviso = tk.StringVar()
         self.aviso = tk.Label(w, textvariable=self.v_aviso, font=self.f.etiqueta,
                               fg=theme.TINTA2, bg=theme.PAPEL, padx=8, pady=2, justify="left",
                               wraplength=760)
         self.aviso.place(x=175, y=15)
         self.v_nota = tk.StringVar()
-        tk.Label(self.c, textvariable=self.v_nota, font=self.f.etiqueta, fg=theme.TINTA2,
-                 bg=theme.PAPEL, justify="left", wraplength=ANCHO).place(
-            x=X0, y=Y_TARJETAS + ALTO_TARJETA + 70)
+        self.l_nota = tk.Label(self.c, textvariable=self.v_nota, font=self.f.etiqueta,
+                               fg=theme.TINTA2, bg=theme.PAPEL, justify="left",
+                               wraplength=ANCHO)
+        self._acomodar_pie(True)
+
+    def _acomodar_pie(self, con_tarjetas: bool) -> None:
+        """La conclusión y la nota van bajo las tarjetas, o en su lugar si no las hay."""
+        y = Y_TARJETAS + (ALTO_TARJETA + 16 if con_tarjetas else 0)
+        self.l_conclusion.place(x=X0, y=y)
+        self.l_nota.place(x=X0, y=y + 54)
 
     # ------------------------------------------------------------------ cálculo
     def actualizar(self, p: Parametros) -> None:
-        """Parámetros nuevos de la columna. Se calcula ya si la pestaña se ve; si no, al abrirla."""
+        """Hay una transmisión nueva. Se calcula ya si la pestaña se ve; si no, al abrirla."""
         self.p = p
         self._sucio = True
+        self.corridas = {}                   # las de la transmisión anterior ya no valen
+        self.t_total = self.cursor = 0.0
+        self._dibujar_todo()
         if self.winfo_ismapped():
             self._programar()
 
@@ -150,7 +149,7 @@ class PestanaComparar(PaginaDesplazable):
         gen, p = self._gen, self.p
         motivo = C.motivo_sin_comparacion(p)
         if motivo is not None:                         # simplex o mensaje vacío
-            self.rep.cancelar()
+            self.corridas, self.t_total = {}, 0.0
             self.c.place_forget()
             self.v_nada.set(motivo)
             self.f_nada.place(x=X0, y=Y_DIAGRAMAS - 20)
@@ -163,16 +162,28 @@ class PestanaComparar(PaginaDesplazable):
         self.n_corridas = C.corridas_para(p)
         self.v_conclusion.set("")
         self.v_aviso.set("Calculando…")
+        promediar = p.caso == casos.ALEATORIO
+        for i, modo in enumerate(MODOS):
+            if promediar:
+                self.tarjetas[modo].place(x=X0 + i * (ANCHO_TARJETA + 16), y=Y_TARJETAS)
+            else:
+                self.tarjetas[modo].place_forget()
+        self._acomodar_pie(promediar)
         self._dibujar_tarjetas()
-        self._pendientes = 2
+        self._pendientes = 2 if promediar else 1
+        semilla = self.tr.semilla
+        # el carril de la columna es el mismo resultado que muestra el Enlace
+        principal = self.tr.resultado if p == self.tr.parametros else None
 
         def vigente() -> bool:
             return gen != self._gen
 
         def trabajo() -> None:
             try:
-                self._cola.put((gen, "corridas", C.correr_modos(p)))
-                self._cola.put((gen, "promedios", C.promediar(p, self.n_corridas, vigente)))
+                self._cola.put((gen, "corridas", C.correr_modos(p, semilla, principal)))
+                if promediar:
+                    self._cola.put((gen, "promedios",
+                                    C.promediar(p, self.n_corridas, vigente)))
             except InterruptedError:
                 pass                                   # ya hay parámetros más nuevos
             except BaseException as error:             # se muestra en el hilo de Tk
@@ -228,70 +239,36 @@ class PestanaComparar(PaginaDesplazable):
             self._sondeo = None
 
     def _mostrar_corridas(self, corridas: dict[str, Resultado]) -> None:
-        self.corridas = corridas
+        self.corridas = self.tr.corridas = corridas
         primero = next(iter(corridas.values()))
         self.escala = E.escala_de(primero.escenario)   # mismo medio y fragmento: una escala
         self.t_total = max(C.tiempo_total(r) for r in corridas.values())
-        self.cursor = 0.0
-        self._poner_factores()
+        self.cursor = self.tr.t
         notas = []
         for r in corridas.values():
             notas += [n for n in r.notas if n not in notas]
-        self.v_nota.set(
-            "Los diagramas animan una sola corrida (misma semilla en los tres modos). Las "
-            f"tarjetas y la conclusión son el promedio de {self.n_corridas} corridas con "
-            "distintas semillas." + (" " + " · ".join(notas) + "." if notas else ""))
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
-
-    # ------------------------------------------------------------------ cámara lenta
-    def _poner_factores(self) -> None:
-        self._factores = E.rotulos_factor(self.escala)
-        self.cb_factor.configure(values=list(self._factores))
-        rotulo = next((r for r, s in self._factores.items() if s == self._seg_por_marca),
-                      list(self._factores)[1])
-        self.v_factor.set(rotulo)
-
-    def _duracion(self) -> float:
-        return E.duracion_reproduccion(self.escala, self.t_total, self._seg_por_marca)
-
-    def _al_cambiar_factor(self, _e: object = None) -> None:
-        self._seg_por_marca = self._factores[self.v_factor.get()]
-        self.rep.duracion = self._duracion()
-
-    # ------------------------------------------------------------------ reproducción
-    def reiniciar(self) -> None:
-        """Botón "Reiniciar transmisión": los tres diagramas vuelven al inicio."""
-        self.rep.duracion = self._duracion()
-        self.rep.arrancar()
-
-    def _al_progreso(self, progreso: float) -> None:
-        self.cursor = progreso * self.t_total
+        nota = ("Los diagramas animan una sola corrida por modo (semilla "
+                f"{self.tr.semilla} en los tres); la del modo de la columna es la del Enlace. ")
+        if self.p.caso == casos.ALEATORIO:
+            nota += (f"Las tarjetas y la conclusión son el promedio de {self.n_corridas} corridas "
+                     "con distintas semillas.")
+        else:
+            self.v_conclusion.set("Con un caso de daño elegido no hay tarjetas: su promedio de "
+                                  "varias corridas no incluye ese daño. Para verlas, elige "
+                                  "«Ruido aleatorio».")
+        self.v_nota.set(nota + (" " + " · ".join(notas) + "." if notas else ""))
+        self.al_corridas()
         self._dibujar_todo()
 
-    def _alternar(self) -> None:
-        if self.rep.progreso >= 1.0:
-            self.reiniciar()
-        else:
-            self.rep.alternar()
-
-    def _iconos(self) -> None:
-        self.b_play.poner_icono("pausa" if self.rep.reproduciendo else "play")
+    # ------------------------------------------------------------------ reloj
+    def refrescar(self) -> None:
+        """Se pone al día con el reloj común."""
+        self.cursor = self.tr.t
+        self._dibujar_todo()
 
     def _al_mostrar(self, e: tk.Event) -> None:
-        if e.widget is not self:
-            return
-        if self._sucio:
-            self._programar()                          # los parámetros cambiaron mientras no se veía
-        elif not self.rep.iniciado:
-            self.reiniciar()
-        else:
-            self.rep.reanudar()
-            self._iconos()
-
-    def _al_ocultar(self, e: tk.Event) -> None:
-        if e.widget is self:
-            self.rep.cancelar()
+        if e.widget is self and self._sucio:
+            self._programar()                          # la transmisión cambió mientras no se veía
 
     # ------------------------------------------------------------------ dibujo
     def _dibujar_todo(self) -> None:
@@ -303,8 +280,10 @@ class PestanaComparar(PaginaDesplazable):
         cv = self.cvs[modo]
         cv.delete("all")
         res = self.corridas.get(modo)
-        cv.create_text(0, 14, text=NOMBRES_ARQ[modo], anchor="w", fill=theme.TINTA,
-                       font=self.f.cuerpo_medio)
+        propio = self.p is not None and modo == self.p.arq
+        cv.create_text(0, 14, text=NOMBRES_ARQ[modo] +
+                       (" · el de la columna (igual que en Enlace)" if propio else ""),
+                       anchor="w", fill=theme.TINTA, font=self.f.cuerpo_medio)
         if res is None:
             return
         esc, sc = res.escenario, self.escala

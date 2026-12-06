@@ -304,7 +304,6 @@ def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
     from tele_ir_link.ui import theme
 
     pg = app.enlace
-    pg.rep.cancelar()
     pg.esc = esc_t
     pg.t_total = E.duracion_total(esc_t)
     venc = esc_t.eventos[_k_temporizador(esc_t) - 1].t
@@ -331,51 +330,45 @@ def test_la_pestana_dibuja_la_marca_del_temporizador(app, esc_t):
     bitacora = [pg.cvb.itemcget(i, "text") for i in pg.cvb.find_all()
                 if pg.cvb.type(i) == "text"]
     assert "Temporizador" in bitacora and "A reenvía desde la 1" in bitacora
-    assert pg.v_evento.get() == "Evento 9 de 9"
+    assert pg.v_evento_txt.get() == E.texto_evento(esc_t, 9)
 
 
 # --------------------------------------------------------------------- pestaña (Tk), sin reloj real
 
-def test_pestana_enlace_reproduce_pausa_y_salta_entre_eventos(app, reloj, paso, usar_reloj,
-                                                             poner_demo):
-    pg = app.enlace
-    poner_demo(pg)
-    usar_reloj(pg)
-    pg.reiniciar()
-    pg.rep.cancelar()
-    pg.rep.duracion = 10.0                              # 1 s falso = 10 % del recorrido
+def test_la_reproduccion_pausa_y_salta_entre_eventos(app, paso, usar_reloj, poner_demo):
+    pg, tr = app.enlace, app.transmision
+    poner_demo()
+    usar_reloj()
+    tr.alternar()                                       # reproducir desde el inicio
+    app.detener_reloj()
+    seg = tr.duracion_real / 10                         # un 10 % del recorrido
 
-    paso(pg, 1.0)
-    assert pg.rep.progreso == pytest.approx(0.1)
-    assert pg.cursor == pytest.approx(0.1 * pg.t_total)
-    paso(pg, 1.0)
-    assert pg.rep.progreso == pytest.approx(0.2)
+    paso(seg)
+    assert tr.t == pytest.approx(0.1 * tr.total) and pg.cursor == tr.t
+    paso(seg)
+    assert tr.t == pytest.approx(0.2 * tr.total)
 
-    pg._alternar()                                      # pausar congela
-    assert not pg.rep.reproduciendo
+    tr.alternar()                                       # pausar congela
+    assert not tr.reproduciendo
     congelado = pg.cursor
-    paso(pg, 50.0)                                      # pasa mucho tiempo y no avanza
+    paso(50 * seg)                                      # pasa mucho tiempo y no avanza
     assert pg.cursor == congelado
 
-    pg._alternar()                                      # reanudar: no salta el tiempo pausado
-    assert pg.rep.reproduciendo
-    pg.rep.cancelar()
-    paso(pg, 2.0)
-    assert pg.rep.progreso == pytest.approx(0.4)
+    tr.alternar()                                       # reanudar: no salta el tiempo pausado
+    app.detener_reloj()
+    assert tr.reproduciendo
+    paso(2 * seg)
+    assert tr.t == pytest.approx(0.4 * tr.total)
 
-    paso(pg, 100.0)                                     # llega al final y se detiene
-    assert pg.rep.progreso == 1.0 and not pg.rep.reproduciendo
+    paso(100 * seg)                                     # llega al final y se detiene
+    assert tr.terminada and not tr.reproduciendo and tr.k == 20
     assert E.indice_evento(pg.esc, pg.cursor) == 20
 
-    pg._saltar(-1)                                      # evento anterior (19), en pausa
-    assert E.indice_evento(pg.esc, pg.cursor) == 19 and not pg.rep.reproduciendo
+    tr.anterior()                                       # evento anterior (19), en pausa
+    assert tr.k == 19 and not tr.reproduciendo
+    assert app.barra.v_encabezado.get().startswith("Evento 19/20")
     for _ in range(30):
-        pg._saltar(-1)
-    assert E.indice_evento(pg.esc, pg.cursor) == 0 and pg.cursor == 0
-    pg._saltar(1)
-    assert E.indice_evento(pg.esc, pg.cursor) == 1
-    assert pg.cursor == pytest.approx(pg.esc.eventos[0].t)
-
-    app.reiniciar()                                     # "Reiniciar transmisión"
-    pg.rep.cancelar()
-    assert pg.rep.reproduciendo and pg.rep.progreso == 0.0
+        tr.anterior()
+    assert tr.k == 0 and pg.cursor == 0
+    tr.siguiente()
+    assert tr.k == 1 and pg.cursor == pytest.approx(pg.esc.eventos[0].t)

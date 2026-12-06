@@ -107,65 +107,63 @@ def test_ventana_se_construye_si_hay_pantalla(app):
     assert app.parametros is not None
 
 
-def test_pestana_senal_pausar_congela_y_cubre_los_dos_ruidos(app, reloj, paso, usar_reloj):
+def test_el_barrido_de_ruido_va_con_el_reloj_comun(app, paso, usar_reloj):
+    tr = app.transmision
     app.seleccionar("Ruido")
     app.update()
     pg = app.ruido
-    usar_reloj(pg)
-    pg._reiniciar()
-    pg.rep.cancelar()
-    pg.duracion = 4.0                                   # 1 s falso = 25 %
-    paso(pg, 1.0)
-    assert pg.progreso == pytest.approx(0.25)
-    pg._alternar()                                      # pausar congela
+    usar_reloj()
+    tr.alternar()
+    app.detener_reloj()
+    hasta = tr.eventos[0].t
+    paso(tr.duracion_real * 0.25 * hasta / tr.total)    # un cuarto del primer evento
+    assert tr.k == 0 and pg.progreso == pytest.approx(0.25)
+    tr.alternar()                                       # pausar congela
     antes = pg.progreso
-    paso(pg, 50.0)
-    assert not pg.reproduciendo and pg.progreso == antes
-    pg._alternar()                                      # reanudar y llegar al final
-    pg.rep.cancelar()
-    paso(pg, 100.0)
-    assert pg.progreso == 1.0 and not pg.reproduciendo
+    paso(50.0)
+    assert not tr.reproduciendo and pg.progreso == antes
+    tr.siguiente()                                      # al saltar se ve el barrido completo
+    assert pg.progreso == 1.0
     for tipo in P.TIPOS_RUIDO.values():                 # cada ruido de la columna se dibuja
         app.columna.v_tipo_ruido.set(tipo)
         app.columna._emitir()
-        app.enlace.esperar_simulacion()
-        pg._aplicar()
-        pg.rep.cancelar()
-        pg._dibujar_progreso()
+        app.esperar_simulacion()
+        tr.siguiente()
         app.update()
+        assert pg.cv.find_all()
 
 
-def test_enlace_ver_la_senal_abre_senal_y_errores_en_la_trama_3(app, poner_demo):
-    pg = app.enlace
-    poner_demo(pg)
-    pg.rep.saltar(pg.esc.eventos[11].t / pg.t_total)            # evento 12 (ACK 3)
+def test_enlace_ver_la_senal_abre_ruido_en_la_trama_3(app, poner_demo):
+    pg, tr = app.enlace, app.transmision
+    poner_demo()
+    tr.ir_a(12)                                                 # evento 12 (ACK 3)
     assert pg._link == 6
     pg._clic_bitacora(type("E", (), {"x": 1100, "y": 10})())
     app.update()
-    assert app.pestana == "Ruido"
+    assert app.pestana == "Ruido" and tr.k == 7
     e = app.ruido.escena
     assert e.seq == 3 and e.evento == (7, 20) and len(e.volteados) == 8
     assert app.ruido.v_titulo.get() == "Señal de la trama 3"
-    assert app.ruido.v_evento.get() == "Evento 7 de 20"
+    assert app.barra.v_encabezado.get() == "Evento 7/20 · Trama 3 · A→B · 8 bits dañados"
     app.columna.v_ruido.set("Alto")                             # otra simulación
     app.columna._emitir()
-    app.enlace.esperar_simulacion()
-    assert app.seleccion.original in app.seleccion.escenas      # vuelve a la escena normal
+    app.esperar_simulacion()
+    assert tr.k == 0 and app.ruido.escena.enviada == tr.foco().escena.enviada
 
 
-def test_la_pestana_hamming_usa_distancia_hamming_si_existe(app, monkeypatch):
+def test_la_pestana_hamming_usa_distancia_hamming_si_existe(app, monkeypatch, poner_trama):
     from tele_ir_link import hamming
     app.seleccionar("Hamming")
-    app.seleccion.abrir(demo.escena_demo(app.columna.parametros()))      # 8 bits invertidos
+    poner_trama(demo.escena_demo(app.columna.parametros()))             # 8 bits invertidos
     monkeypatch.delattr(hamming, "distancia_hamming", raising=False)
-    app.hamming.dibujar("trama")
+    app.hamming.dibujar(True)
     app.update()
     assert "Pendiente" == app.hamming.insignia_ham.cget("text")
     assert app.hamming.insignia_ham.winfo_ismapped()
     monkeypatch.setattr(hamming, "distancia_hamming",
                         lambda a, b: sum((x ^ y).bit_count() for x, y in zip(a, b)),
                         raising=False)
-    app.hamming.dibujar("trama")
+    app.hamming.dibujar(True)
     app.update()
     assert "8 bits" in app.hamming.v_ham_titulo.get()
     assert not app.hamming.insignia_ham.winfo_ismapped()

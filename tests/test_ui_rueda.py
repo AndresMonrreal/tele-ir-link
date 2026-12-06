@@ -10,14 +10,13 @@ from tele_ir_link.ui.tabs.base import delta_touchpad
 PESTANAS = (("Ruido", "ruido"), ("Detección", "deteccion"), ("Hamming", "hamming"))
 
 
-def _abrir(app, nombre, atributo, datos=b"abcdefghijkl", alto_ventana=700):
+def _abrir(app, poner_trama, nombre, atributo, datos=b"abcdefghijkl", alto_ventana=700):
     """La pestaña con una ventana baja, para que las tres tengan que desplazarse."""
     enviada = armar_trama(0, TipoTrama.DATOS, datos, "crc")
-    app.seleccion.cargar([EscenaTrama(0, "crc", enviada, enviada, P.MEDIO_SIMULACION, 0.0)])
+    poner_trama(EscenaTrama(0, "crc", enviada, enviada, P.MEDIO_SIMULACION, 0.0))
     app.geometry(f"1440x{alto_ventana}")
     app.seleccionar(nombre)
     app.update()
-    app.ruido.rep.cancelar()
     pg = getattr(app, atributo)
     pg.lienzo.yview_moveto(0)
     app.update()
@@ -46,8 +45,8 @@ def test_delta_del_touchpad():
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)
-def test_la_rueda_baja_la_pagina_desde_cualquier_parte(app, nombre, atributo):
-    pg = _abrir(app, nombre, atributo)
+def test_la_rueda_baja_la_pagina_desde_cualquier_parte(app, poner_trama, nombre, atributo):
+    pg = _abrir(app, poner_trama, nombre, atributo)
     assert pg.vsb.winfo_ismapped()
     probados = 0
     for widget in _todos(pg.interior):
@@ -59,12 +58,12 @@ def test_la_rueda_baja_la_pagina_desde_cualquier_parte(app, nombre, atributo):
         _girar(app, widget, 120)
         assert pg.lienzo.yview()[0] == 0
         probados += 1
-    assert probados > 10
+    assert probados >= 8
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)
-def test_el_touchpad_tambien_desplaza(app, nombre, atributo):
-    pg = _abrir(app, nombre, atributo)
+def test_el_touchpad_tambien_desplaza(app, poner_trama, nombre, atributo):
+    pg = _abrir(app, poner_trama, nombre, atributo)
     for _ in range(20):                         # muchos avances diminutos
         _touchpad(app, pg.interior, -3)
     assert pg.lienzo.yview()[0] > 0
@@ -73,37 +72,32 @@ def test_el_touchpad_tambien_desplaza(app, nombre, atributo):
     assert pg.lienzo.yview()[0] == 0
 
 
-def test_la_rueda_sobre_un_selector_no_cambia_la_opcion(app):
-    pg = _abrir(app, "Detección", "deteccion")
-    app.seleccion.cargar([app.seleccion.original] * 3)
-    app.update()
-    for combo in (pg.barra.combo, pg.combo_byte, pg.combo_poli):
+def test_la_rueda_sobre_un_selector_no_cambia_la_opcion(app, poner_trama):
+    pg = _abrir(app, poner_trama, "Detección", "deteccion")
+    for combo in (app.barra.cb_factor, pg.combo_byte, pg.combo_poli):
         pg.lienzo.yview_moveto(0)
         antes = combo.current()
         _girar(app, combo)
         for _ in range(16):
             _touchpad(app, combo, -40)
-        assert combo.current() == antes and pg.lienzo.yview()[0] > 0
+        assert combo.current() == antes, str(combo)
+    assert pg.lienzo.yview()[0] > 0
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)
-def test_sobre_la_tira_con_scroll_propio_se_mueve_la_tira(app, nombre, atributo):
-    pg = _abrir(app, nombre, atributo, datos=bytes(100))
-    t = pg.tira
-    t.cv.yview_moveto(0)
-    app.update()
-    assert t.vsb.winfo_ismapped()
-    _girar(app, t.cv)
-    assert t.cv.yview()[0] > 0 and pg.lienzo.yview()[0] == 0
-    for _ in range(40):                          # en su tope sigue siendo la tira
-        _girar(app, t.cv)
-    assert t.cv.yview()[1] == 1 and pg.lienzo.yview()[0] == 0
-    _girar(app, t.vsb, 120)                      # también con el puntero en su barra
-    assert t.cv.yview()[1] < 1
+def test_sobre_la_tira_comun_la_rueda_la_mueve_de_lado(app, poner_trama, nombre, atributo):
+    pg = _abrir(app, poner_trama, nombre, atributo, datos=bytes(100))
+    cv = app.barra.cv
+    assert app.barra.hsb.winfo_ismapped() and cv.xview()[0] == 0
+    _girar(app, cv)
+    assert cv.xview()[0] > 0 and pg.lienzo.yview()[0] == 0
+    for _ in range(300):                         # en su tope sigue siendo la tira
+        _girar(app, cv)
+    assert cv.xview()[1] == 1 and pg.lienzo.yview()[0] == 0
 
 
-def test_las_tablas_largas_ceden_a_la_pagina_en_su_tope(app):
-    pg = _abrir(app, "Detección", "deteccion", datos=bytes(100))
+def test_las_tablas_largas_ceden_a_la_pagina_en_su_tope(app, poner_trama):
+    pg = _abrir(app, poner_trama, "Detección", "deteccion", datos=bytes(100))
     pg.tablas.yview_moveto(0)
     _girar(app, pg.tablas)
     assert pg.tablas.yview()[0] > 0 and pg.lienzo.yview()[0] == 0
@@ -114,8 +108,8 @@ def test_las_tablas_largas_ceden_a_la_pagina_en_su_tope(app):
 
 
 @pytest.mark.parametrize("nombre, atributo", PESTANAS)
-def test_la_barra_se_ve_y_se_arrastra(app, nombre, atributo):
-    pg = _abrir(app, nombre, atributo)
+def test_la_barra_se_ve_y_se_arrastra(app, poner_trama, nombre, atributo):
+    pg = _abrir(app, poner_trama, nombre, atributo)
     barra = pg.vsb
     ancho, alto = barra.winfo_width(), barra.winfo_height()
     assert ancho >= 14 and not pg.hsb.winfo_ismapped()

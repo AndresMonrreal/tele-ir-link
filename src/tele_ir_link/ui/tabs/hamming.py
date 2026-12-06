@@ -10,8 +10,8 @@ from tkinter import ttk
 
 from tele_ir_link.ui import errores, theme
 from tele_ir_link.ui import hamming_pasos as H
-from tele_ir_link.ui import seleccion as S
-from tele_ir_link.ui.tabs.comun_trama import PaginaTrama
+from tele_ir_link.ui.tabs.comun_trama import PaginaTrama, de_la_trama, la_trama
+from tele_ir_link.ui.transmision import Transmision
 
 ALTO_PAGINA = 1300            # se ajusta al contenido cada vez que se dibuja
 ANCHO = 1093
@@ -36,11 +36,12 @@ def _binario(bits: tuple[int, ...]) -> str:
 
 
 class PestanaHamming(PaginaTrama):
+    nombre_pestana = "Hamming"
+
     def __init__(self, master: tk.Misc, fuentes: theme.Fuentes,
-                 seleccion: S.SeleccionTrama) -> None:
-        super().__init__(master, fuentes, seleccion, ALTO_PAGINA)
+                 transmision: Transmision) -> None:
+        super().__init__(master, fuentes, transmision, ALTO_PAGINA)
         self.bloque: int | None = None           # None: el primero con error
-        self.clase: H.Pasos | None = None        # ejemplo de clase que se muestra
         self.bloques: list[H.Bloque] = []
         self.pasos: H.Pasos | None = None
         w = self.cuerpo
@@ -57,13 +58,9 @@ class PestanaHamming(PaginaTrama):
         self.combo.pack(side="left")
         self.combo.bind("<<ComboboxSelected>>", self._al_elegir)
         self.rueda_a_la_pagina(self.combo)
-        self.b_clase = self._boton(fila, "Ejemplo de clase", self.ejemplo_de_clase)
-        self.b_clase.pack(side="left", padx=(18, 0))
-        self.b_trama = self._boton(fila, "Volver a la trama", self.volver_a_la_trama)
         self.v_origen = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(8, 0))
         self.v_nota = self._texto(w, theme.TINTA2, self.f.etiqueta)
         self.calculo = self._lienzo(w, 400)
-        self.calculo.tag_bind("clicable", "<Button-1>", self._clic_en_la_palabra)
 
         # --- distancia
         self._seccion(w, "Distancia de Hamming").pack(fill="x", pady=(20, 6))
@@ -96,17 +93,13 @@ class PestanaHamming(PaginaTrama):
                  justify="left", anchor="w", wraplength=ANCHO).pack(fill="x", pady=pady)
         return var
 
-    def _boton(self, master: tk.Misc, texto: str, comando) -> tk.Button:
-        return tk.Button(master, text=texto, command=comando, bg=theme.TINTA, fg=theme.PAPEL,
-                         activebackground=theme.TINTA2, activeforeground=theme.PAPEL,
-                         relief="flat", bd=0, font=self.f.cuerpo_medio, cursor="hand2", padx=10)
-
     def _lienzo(self, master: tk.Misc, alto: int) -> tk.Canvas:
         cv = tk.Canvas(master, width=ANCHO, height=alto, bg=theme.PAPEL, highlightthickness=0)
         cv.pack(anchor="w", pady=(6, 0))
         return cv
 
     def _escribir(self, cv: tk.Canvas, x: float, y: float, texto: str, **kw) -> int:
+        texto = self.escena.por_roles(texto)
         kw.setdefault("anchor", "w")
         kw.setdefault("fill", theme.TINTA)
         kw.setdefault("font", self.f.cuerpo)
@@ -116,36 +109,14 @@ class PestanaHamming(PaginaTrama):
     def _al_elegir(self, _e: object = None) -> None:
         self.combo.selection_clear()
         self.bloque = self.combo.current()
-        self.clase = None
         self._redibujar()
-
-    def ejemplo_de_clase(self) -> None:
-        self.clase = H.ejemplo_de_clase()
-        self._redibujar()
-
-    def volver_a_la_trama(self) -> None:
-        self.clase = None
-        self._redibujar()
-
-    def voltear_en_ejemplo(self, posicion: int) -> None:
-        """Daña o repara un bit de la palabra que llega, solo en el ejemplo de clase."""
-        if self.clase is not None:
-            self.clase = H.Pasos(self.clase.enviada, H.voltear(self.clase.recibida, posicion))
-            self._redibujar()
-
-    def _clic_en_la_palabra(self, _e: object = None) -> None:
-        for etiqueta in self.calculo.gettags("current"):
-            if etiqueta.startswith("pos"):
-                self.voltear_en_ejemplo(int(etiqueta[3:]))
-                return
 
     def _redibujar(self) -> None:
-        if self.escena is not None:
-            self.dibujar(S.CAMBIO_BITS)
+        if self.escena is not None and self.escena.recibida is not None:
+            self.dibujar(False)
 
     # ------------------------------------------------------------------ dibujo
     def vaciar(self) -> None:
-        self.v_titulo.set("Hamming")
         for var in (self.v_bloque, self.v_origen, self.v_nota, self.v_ham_titulo, self.v_ham,
                     self.v_minima_titulo, self.v_minima, self.v_conclusion):
             var.set("")
@@ -153,19 +124,19 @@ class PestanaHamming(PaginaTrama):
         for cv in (self.calculo, self.palabras, self.casos):
             cv.delete("all")
         self.bloques, self.pasos = [], None
-        self.tira.marcados = ()
 
-    def dibujar(self, cambio: str) -> None:
+    def dibujar(self, nuevo: bool) -> None:
         e = self.escena
-        if cambio == S.CAMBIO_TRAMA:
-            self.bloque, self.clase = None, None
-        self.v_titulo.set(f"Hamming en la trama {e.seq}")
-        self.v_sub.set("Corrección hacia adelante: B repara sin pedir reenvío")
+        if nuevo:
+            self.bloque = None
+        self.v_titulo.set(f"Hamming en {la_trama(e)}")
+        self.v_sub.set(f"Corrección hacia adelante: {e.destino} repara sin pedir reenvío")
         self._elegir_bloque()
         self._dibujar_calculo()
         self._dibujar_distancia()
         self._dibujar_casos()
         self.ajustar_alto()
+        self.al_marcar()
 
     def _elegir_bloque(self) -> None:
         e = self.escena
@@ -177,55 +148,41 @@ class PestanaHamming(PaginaTrama):
             if i is None or not 0 <= i < len(self.bloques):
                 i = H.bloque_por_defecto(self.bloques)
             actual = self.bloques[i]
-        if self.clase is not None:
-            self.pasos = self.clase
-            dato = self.clase.dato(self.clase.enviada)
-            self.v_bloque.set(f"Ejemplo de clase: dato {dato}")
-            self.v_origen.set(f"Ejemplo de clase: A quiere enviar {dato}")
-            self.v_nota.set("Haz clic en los bits de la palabra que llega para dañarlos o "
-                            "repararlos. No cambia la trama.")
-            self.b_trama.pack(side="left", padx=(8, 0))
-            self.tira.marcados = ()
+        self.marcados = () if actual is None else (actual.byte,)
+        if actual is None:
+            self.pasos = None
+            self.v_bloque.set("")
+            self.v_origen.set("Esta trama no se puede analizar con Hamming (7,4): el "
+                              "relleno del CHECK no es válido.")
+            self.v_nota.set("")
+            return
+        self.pasos = actual.pasos
+        self.combo.current(actual.indice)
+        self.v_origen.set(
+            f"Bloque {actual.indice + 1} de {len(self.bloques)}: nibble "
+            f"{'alto' if actual.alto else 'bajo'} del byte {actual.byte + 1} "
+            f"({actual.nombre}) {de_la_trama(e)}, subrayado en la tira")
+        if e.metodo == "hamming":
+            self.v_nota.set("La simulación usa Hamming: las k viajan en el CHECK "
+                            "(k3 k2 k1 de cada nibble) y también se pueden dañar.")
         else:
-            self.b_trama.pack_forget()
-            self.tira.marcados = () if actual is None else (actual.byte,)
-            if actual is None:
-                self.pasos = None
-                self.v_bloque.set("")
-                self.v_origen.set("Esta trama no se puede analizar con Hamming (7,4): el "
-                                  "relleno del CHECK no es válido.")
-                self.v_nota.set("")
-            else:
-                self.pasos = actual.pasos
-                self.combo.current(actual.indice)
-                self.v_origen.set(
-                    f"Bloque {actual.indice + 1} de {len(self.bloques)}: nibble "
-                    f"{'alto' if actual.alto else 'bajo'} del byte {actual.byte + 1} "
-                    f"({actual.nombre}) de la trama {e.seq}, subrayado en la tira")
-                if e.metodo == "hamming":
-                    self.v_nota.set("La simulación usa Hamming: las k viajan en el CHECK "
-                                    "(k3 k2 k1 de cada nibble) y también se pueden dañar.")
-                else:
-                    self.v_nota.set(
-                        "El método en uso no es Hamming: aquí se supone que A calculó las k y "
-                        "llegaron intactas. Para dañar una k, elige Hamming en el campo Detección "
-                        "de la columna o usa el ejemplo de clase.")
-        self.tira.dibujar()
+            self.v_nota.set(e.por_roles(
+                "El método en uso no es Hamming: aquí se supone que A calculó las k y "
+                "llegaron intactas. Para que viajen en la trama, elige Hamming en el campo "
+                "Detección de la columna."))
 
     def _celdas(self, cv: tk.Canvas, x: float, y: float, bits: tuple, rojas: tuple = (),
-                verdes: tuple = (), clicables: bool = False) -> None:
+                verdes: tuple = ()) -> None:
         """Una fila de 7 celdas; ``rojas`` y ``verdes`` son posiciones (1 a 7)."""
         for i, (pos, bit) in enumerate(zip(H.POSICIONES, bits)):
             xa = x + i * CELDA
-            etiquetas = ("clicable", f"pos{pos}") if clicables else ()
             fondo = theme.ERROR if pos in rojas else theme.ACK if pos in verdes else (
                 theme.DATOS_SUAVE if H.ETIQUETAS[i].startswith("k") else theme.PANEL)
             cv.create_rectangle(xa, y, xa + CELDA - 3, y + ALTO_CELDA, fill=fondo,
-                                outline=theme.REGLA, tags=etiquetas)
+                                outline=theme.REGLA)
             self._escribir(cv, xa + CELDA / 2 - 1, y + ALTO_CELDA / 2,
                            "" if bit is None else str(bit), anchor="center", font=self.f.dato,
-                           fill=theme.PAPEL if pos in rojas or pos in verdes else theme.TINTA,
-                           tags=etiquetas)
+                           fill=theme.PAPEL if pos in rojas or pos in verdes else theme.TINTA)
 
     def _encabezado_palabra(self, cv: tk.Canvas, x: float, titulo: str) -> None:
         self._escribir(cv, x, 9, titulo, font=self.f.cuerpo_medio)
@@ -269,8 +226,7 @@ class PestanaHamming(PaginaTrama):
         # --- receptor
         self._encabezado_palabra(cv, x_b, "Receptor (B)")
         self._escribir(cv, x_b, 96, "Llega", font=self.f.etiqueta_medio)
-        self._celdas(cv, x_b + X_CELDAS, 84, p.recibida, rojas=p.invertidas,
-                     clicables=self.clase is not None)
+        self._celdas(cv, x_b + X_CELDAS, 84, p.recibida, rojas=p.invertidas)
         for n, suma in enumerate(p.receptor):
             self._escribir(cv, x_b, 128 + 21 * n, suma.texto(prima=True), tags=("suma_b",))
 
@@ -330,19 +286,23 @@ class PestanaHamming(PaginaTrama):
             self.insignia_ham.pack_forget()
             texto = "Es el número de posiciones de bit en las que difieren."
             if malos:
-                texto += f" Cambió{'n' if len(malos) > 1 else ''}{donde}."
+                texto += f" {'Cambiaron' if len(malos) > 1 else 'Cambió'}{donde}."
             if self.bloques:
                 texto += " " + H.balance(self.bloques)
             self.v_ham.set(texto)
 
-        base = p.enviada if p is not None else H.ejemplo_de_clase().enviada
+        cv = self.palabras
+        cv.delete("all")
+        if p is None:
+            self.v_minima_titulo.set("")
+            self.v_minima.set("")
+            return
+        base = p.enviada
         minima = errores.distancia_minima()
         self.v_minima_titulo.set(
             "Por qué la distancia mínima del código es "
             f"{3 if minima is None else minima}: las 16 palabras válidas y cuántos bits las "
             f"separan de la enviada ({_binario(base)})")
-        cv = self.palabras
-        cv.delete("all")
         cuenta: dict[int, int] = {}
         for n, (dato, palabra) in enumerate(H.palabras()):
             d = H.distancia(base, palabra)
@@ -362,11 +322,14 @@ class PestanaHamming(PaginaTrama):
             "dañar al menos 3 bits.")
 
     def _dibujar_casos(self) -> None:
-        p = self.pasos if self.pasos is not None else H.ejemplo_de_clase()
-        nibble = int(p.dato(p.enviada), 2)
-        casos = H.casos_de_error(nibble)
+        p = self.pasos
         cv = self.casos
         cv.delete("all")
+        if p is None:
+            self.v_conclusion.set("")
+            return
+        nibble = int(p.dato(p.enviada), 2)
+        casos = H.casos_de_error(nibble)
         x_llega, x_xor, x_entrega, x_fin = 190, 560, 700, 850
         for x, texto in ((0, f"Enviada {_binario(p.enviada)}"), (x_llega, "Llega"),
                          (x_xor, "k ⊕ k'"), (x_entrega, "B entrega"), (x_fin, "Resultado")):

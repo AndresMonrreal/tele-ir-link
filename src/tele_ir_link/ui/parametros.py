@@ -61,6 +61,7 @@ class Parametros:
     mensaje_recortado: bool = False     # el texto escrito pasaba de MAX_MENSAJE_BYTES
     tipo_ruido: str = TIPO_RUIDO_DEFECTO
     retardo: str = RETARDO_DEFECTO
+    caso: str = "aleatorio"             # clave de casos.NOMBRES_CASO
 
 
 def config_de_ruido(tipo: str, nivel: str) -> ConfigRuido:

@@ -1,4 +1,4 @@
-"""Pestaña "Detección": VRC, LRC y CRC sobre la trama elegida, y qué ve cada uno.
+"""Pestaña "Detección": VRC, LRC y CRC sobre la trama en foco, y qué ve cada uno.
 
 Solo dibuja. Paridades, BCC, divisiones y veredictos salen de ui/redundancia.py.
 """
@@ -9,10 +9,10 @@ import tkinter as tk
 from tkinter import ttk
 
 from tele_ir_link.ui import redundancia as R
-from tele_ir_link.ui import seleccion as S
 from tele_ir_link.ui import theme
 from tele_ir_link.ui.tabs.base import barra
-from tele_ir_link.ui.tabs.comun_trama import PaginaTrama
+from tele_ir_link.ui.tabs.comun_trama import PaginaTrama, de_la_trama, la_trama
+from tele_ir_link.ui.transmision import Transmision
 
 ALTO_PAGINA = 1300            # se ajusta al contenido cada vez que se dibuja
 ANCHO = 1093
@@ -34,11 +34,12 @@ X_RECEPTOR = 560
 
 
 class PestanaDeteccion(PaginaTrama):
+    nombre_pestana = "Detección"
+
     def __init__(self, master: tk.Misc, fuentes: theme.Fuentes,
-                 seleccion: S.SeleccionTrama) -> None:
-        super().__init__(master, fuentes, seleccion, ALTO_PAGINA)
+                 transmision: Transmision) -> None:
+        super().__init__(master, fuentes, transmision, ALTO_PAGINA)
         self.byte_crc: int | None = None      # None: el primer byte dañado
-        self.clase: int | None = None         # ejemplo de clase que se muestra
         self._opciones: list[int] = []
         w = self.cuerpo
 
@@ -88,12 +89,6 @@ class PestanaDeteccion(PaginaTrama):
         self.combo_poli.bind("<<ComboboxSelected>>", self._al_elegir_polinomio)
         self.rueda_a_la_pagina(self.combo_byte)
         self.rueda_a_la_pagina(self.combo_poli)
-        self.b_clase = self._boton(fila, "Ejemplo de clase", lambda: self.ejemplo_de_clase(0))
-        self.b_clase.pack(side="left", padx=(18, 0))
-        self.b_clase2 = self._boton(fila, "Ejemplo de clase 2",
-                                    lambda: self.ejemplo_de_clase(1))
-        self.b_clase2.pack(side="left", padx=(8, 0))
-        self.b_trama = self._boton(fila, "Volver a la trama", self.volver_a_la_trama)
         self.v_origen = self._texto(w, theme.TINTA, self.f.cuerpo_medio, pady=(8, 4))
         self.division = self._lienzo(w, ANCHO, 200)
         self.v_crc16 = self._texto(w, theme.TINTA2, self.f.cuerpo, pady=(8, 0))
@@ -118,11 +113,6 @@ class PestanaDeteccion(PaginaTrama):
                  justify="left", anchor="w", wraplength=ANCHO).pack(fill="x", pady=pady)
         return var
 
-    def _boton(self, master: tk.Misc, texto: str, comando) -> tk.Button:
-        return tk.Button(master, text=texto, command=comando, bg=theme.TINTA, fg=theme.PAPEL,
-                         activebackground=theme.TINTA2, activeforeground=theme.PAPEL,
-                         relief="flat", bd=0, font=self.f.cuerpo_medio, cursor="hand2", padx=10)
-
     def _lienzo(self, master: tk.Misc, ancho: int, alto: int) -> tk.Canvas:
         cv = tk.Canvas(master, width=ancho, height=alto, bg=theme.PAPEL, highlightthickness=0)
         cv.pack(anchor="w", pady=(4, 0))
@@ -140,48 +130,38 @@ class PestanaDeteccion(PaginaTrama):
     def _al_elegir_byte(self, _e: object = None) -> None:
         self.combo_byte.selection_clear()
         self.byte_crc = self._opciones[self.combo_byte.current()]
-        self.clase = None
         self._redibujar()
 
     def _al_elegir_polinomio(self, _e: object = None) -> None:
         self.combo_poli.selection_clear()
         self._redibujar()
 
-    def ejemplo_de_clase(self, n: int = 0) -> None:
-        self.clase = n
-        self.combo_poli.current(R.POLINOMIOS.index(R.EJEMPLOS_CLASE[n][1]))
-        self._redibujar()
-
-    def volver_a_la_trama(self) -> None:
-        self.clase = None
-        self._redibujar()
-
     def _redibujar(self) -> None:
-        if self.escena is not None:
-            self.dibujar(S.CAMBIO_BITS)
+        if self.escena is not None and self.escena.recibida is not None:
+            self.dibujar(False)
 
     # ------------------------------------------------------------------ dibujo
     def vaciar(self) -> None:
-        self.v_titulo.set("Detección")
         for var in (self.v_nota_vrc, self.v_ciego, self.v_origen, self.v_crc16, self.v_byte):
             var.set("")
         for cv in (self.cab_tablas, self.tablas, self.pie_tablas, self.division, self.tabla):
             cv.delete("all")
-        self.tira.marcados = ()
 
-    def dibujar(self, cambio: str) -> None:
+    def dibujar(self, nuevo: bool) -> None:
         e = self.escena
-        if cambio == S.CAMBIO_TRAMA:
-            self.byte_crc, self.clase = None, None
-        self.v_titulo.set(f"Detección en la trama {e.seq}")
+        if nuevo:
+            self.byte_crc = None
+        self.v_titulo.set(f"Detección en {la_trama(e)}")
         n = len(e.volteados)
         bits = "ningún bit dañado" if n == 0 else \
             f"{n} bit{'s' if n != 1 else ''} distinto{'s' if n != 1 else ''} de lo enviado"
-        self.v_sub.set(bits[0].upper() + bits[1:])
-        self._dibujar_tablas(cambio)
+        quien = "" if e.destino == "B" else ". Es una respuesta de B: aquí quien revisa es A"
+        self.v_sub.set(bits[0].upper() + bits[1:] + quien)
+        self._dibujar_tablas(nuevo)
         self._dibujar_crc()
         self._dibujar_resumen()
         self.ajustar_alto()
+        self.al_marcar()
 
     def _celda(self, cv: tk.Canvas, x: float, y: float, bit: str | int, malo: bool,
                tags: tuple = ()) -> None:
@@ -192,12 +172,13 @@ class PestanaDeteccion(PaginaTrama):
                        fill=theme.PAPEL if malo else theme.TINTA, font=self.f.dato)
 
     def _etiqueta(self, cv: tk.Canvas, x: float, y: float, texto: str, **kw) -> int:
+        texto = self.escena.por_roles(texto)
         kw.setdefault("anchor", "w")
         kw.setdefault("fill", theme.TINTA2)
         kw.setdefault("font", self.f.etiqueta)
         return cv.create_text(x, y, text=texto, **kw)
 
-    def _dibujar_tablas(self, cambio: str) -> None:
+    def _dibujar_tablas(self, nuevo: bool) -> None:
         e, paridad = self.escena, self.v_paridad.get()
         filas = R.filas_vrc(e.enviada, e.recibida, e.metodo, paridad)
         lrc = R.tabla_lrc(e.enviada, e.recibida, e.metodo)
@@ -210,7 +191,7 @@ class PestanaDeteccion(PaginaTrama):
                 if e.metodo == "lrc" else "; aquí se supone que llegan intactos."
             if paridad == "impar":
                 nota += " La simulación usa paridad par: la impar solo se calcula en esta pestaña."
-        self.v_nota_vrc.set(nota + " En rojo, los bits que cambiaron en el camino.")
+        self.v_nota_vrc.set(e.por_roles(nota) + " En rojo, los bits que cambiaron en el camino.")
 
         c = self.cab_tablas
         c.delete("all")
@@ -266,7 +247,7 @@ class PestanaDeteccion(PaginaTrama):
         t.configure(height=visibles * ALTO_RENGLON, scrollregion=(0, 0, ANCHO, total))
         if len(filas) > MAX_RENGLONES:
             self.vsb_tablas.pack(side="left", fill="y")
-            if cambio == S.CAMBIO_TRAMA:
+            if nuevo:
                 primero = next((i for i, f in enumerate(filas) if f.n_cambiados), 0)
                 t.yview_moveto(max(primero - 2, 0) / len(filas))
         else:
@@ -319,8 +300,8 @@ class PestanaDeteccion(PaginaTrama):
     def _explicar_ciego(filas: list[R.FilaVRC], paridad: str) -> str:
         ciega = next((f for f in filas if f.no_se_nota), None)
         if ciega is None:
-            return ("Para ver el punto ciego del VRC: en una trama sin daño, haz clic en 2 bits "
-                    "del mismo byte en la tira de arriba.")
+            return ("Para ver el punto ciego del VRC, elige en la columna el caso «2 bits en un "
+                    "byte».")
         return (f"Por qué VRC no ve el byte {ciega.numero}: salió con {ciega.unos_enviados} unos "
                 f"({paridad}, contando P) y llegó con {ciega.unos_recibidos}, también "
                 f"{paridad}. Cada bit cambiado suma o resta un uno: con una cantidad par de "
@@ -340,31 +321,21 @@ class PestanaDeteccion(PaginaTrama):
             for i in self._opciones])
         poli = self.polinomio
         g = R.grado(poli)
-        if self.clase is not None:
-            mensaje = R.EJEMPLOS_CLASE[self.clase][0]
-            pasos = R.crc_pasos(mensaje, poli)
-            titulo = "Ejemplo de clase" + (" 2" if self.clase else "")
-            self.v_byte.set(f"{titulo}: {mensaje}")
-            origen = f"{titulo}: mensaje {mensaje}"
-            self.b_trama.pack(side="left", padx=(8, 0))
-            self.tira.marcados = ()
-        else:
-            self.combo_byte.current(self._opciones.index(elegido))
-            pasos = R.crc_pasos(f"{e.enviada[elegido]:08b}", poli, f"{e.recibida[elegido]:08b}")
-            origen = (f"Byte {elegido + 1} ({nombres[elegido - 1]}) de la trama {e.seq}, "
-                      "subrayado en la tira")
-            self.b_trama.pack_forget()
-            self.tira.marcados = (elegido,)
-        self.tira.dibujar()
+        self.combo_byte.current(self._opciones.index(elegido))
+        pasos = R.crc_pasos(f"{e.enviada[elegido]:08b}", poli, f"{e.recibida[elegido]:08b}")
+        origen = (f"Byte {elegido + 1} ({nombres[elegido - 1]}) {de_la_trama(e)}, "
+                  "subrayado en la tira")
+        self.marcados = (elegido,)
         self.pasos = pasos
         self.v_origen.set(f"{origen}. Polinomio {poli} = {R.texto_polinomio(poli)}, grado {g}: "
                           f"se agregan {g} ceros.")
 
         cv = self.division
         cv.delete("all")
-        alto_a = self._dibujar_division(cv, 0, "Emisor (A): mensaje con ceros ÷ polinomio",
+        alto_a = self._dibujar_division(cv, 0, e.por_roles("Emisor (A): mensaje con ceros ÷ polinomio"),
                                         pasos.emisor, ())
-        alto_b = self._dibujar_division(cv, X_RECEPTOR, "Receptor (B): lo que llega ÷ polinomio",
+        alto_b = self._dibujar_division(cv, X_RECEPTOR,
+                                        e.por_roles("Receptor (B): lo que llega ÷ polinomio"),
                                         pasos.receptor, pasos.cambiados)
         y = max(alto_a, alto_b) + 10
         for x, renglones in (
@@ -373,17 +344,17 @@ class PestanaDeteccion(PaginaTrama):
                       f"{pasos.residuo})", theme.DATOS))),
                 (X_RECEPTOR, self._conclusion(pasos))):
             for i, (texto, color) in enumerate(renglones):
-                cv.create_text(x, y + 20 * i, text=texto, anchor="nw", fill=color,
+                cv.create_text(x, y + 20 * i, text=e.por_roles(texto), anchor="nw", fill=color,
                                font=self.f.cuerpo_medio, tags=("conclusion",))
         cv.configure(height=y + 44)
 
         c = R.crc16(e.enviada, e.recibida, e.metodo)
         quien = "el CHECK trae" if c.en_uso else "A calcularía"
-        self.v_crc16.set(
+        self.v_crc16.set(e.por_roles(
             "La simulación usa CRC-16, polinomio 0x11021 = x^16 + x^12 + x^5 + 1, con el mismo "
             "procedimiento: sobre SEQ, TIPO, LEN y datos, 16 ceros y las mismas restas XOR. "
             "B vuelve a calcular el residuo y lo compara, que equivale a dividir lo recibido. "
-            f"En esta trama {quien} {c.llegado:04X} y B calcula {c.calculado:04X}.")
+            f"En esta trama {quien} {c.llegado:04X} y B calcula {c.calculado:04X}."))
 
     @staticmethod
     def _conclusion(pasos: R.CRCPasos) -> tuple:

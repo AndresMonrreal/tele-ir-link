@@ -3,8 +3,8 @@
 Los tres modos corren sobre el mismo enlace (mismos parámetros de la columna; solo cambia el
 ARQ). Hay dos cálculos distintos y la pestaña los rotula así:
 
-- La animación usa **una sola corrida** por modo, con la misma semilla (``simulacion.SEMILLA``):
-  se puede ver qué pasa trama por trama.
+- La animación usa **una sola corrida** por modo, con la semilla de la transmisión; la del
+  modo de la columna es la misma que muestra el Enlace.
 - Las tarjetas y la conclusión usan el **promedio de varias corridas** con distintas semillas
   (``experimentos.comparar_modos``), para que una racha de suerte de una corrida no engañe.
 
@@ -47,9 +47,12 @@ def corridas_para(p: Parametros) -> int:
     return max(MIN_CORRIDAS, min(CORRIDAS_PROMEDIO, PRESUPUESTO_TRAMAS // tramas))
 
 
-def correr_modos(p: Parametros) -> dict[str, Resultado]:
-    """Una corrida por modo (la que se anima), con los parámetros de la columna."""
-    return {modo: simular_parametros(replace(p, arq=modo)) for modo in MODOS}
+def correr_modos(p: Parametros, semilla: int = SEMILLA,
+                 principal: Resultado | None = None) -> dict[str, Resultado]:
+    """Una corrida por modo (la que se anima), con los parámetros y la semilla de la
+    transmisión. ``principal`` es la de la columna, ya calculada: se usa esa misma."""
+    return {modo: principal if principal is not None and modo == p.arq
+            else simular_parametros(replace(p, arq=modo), semilla) for modo in MODOS}
 
 
 def promediar(p: Parametros, corridas: int | None = None,

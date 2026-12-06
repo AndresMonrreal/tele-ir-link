@@ -55,6 +55,34 @@ def activar_dpi_awareness() -> None:
             pass
 
 
+def area_util(root: tk.Misc) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
+    """((x, y, ancho, alto) de la pantalla sin la barra de tareas, (ancho, alto) que el marco
+    de Windows suma a la ventana: título y bordes)."""
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+            area, marco = wintypes.RECT(), wintypes.RECT()
+            u = ctypes.windll.user32
+            if u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0) and                     u.AdjustWindowRectExForDpi(ctypes.byref(marco), 0x00CF0000, False, 0,
+                                               u.GetDpiForSystem()):
+                return ((area.left, area.top, area.right - area.left, area.bottom - area.top),
+                        (marco.right - marco.left, marco.bottom - marco.top))
+        except (AttributeError, OSError):
+            pass
+    return (0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 40), (0, 40)
+
+
+def geometria_ventana(area: tuple[int, int, int, int], marco: tuple[int, int]) -> str:
+    """1440x960 centrada en el área útil; si no cabe con su marco, se reduce. Así la barra de
+    tareas nunca tapa la parte de abajo."""
+    x0, y0, ancho_area, alto_area = area
+    ancho = min(ANCHO_VENTANA, ancho_area)
+    alto = min(ALTO_VENTANA, alto_area - marco[1])
+    x = x0 + max((ancho_area - ancho - marco[0]) // 2, 0)
+    y = y0 + max((alto_area - alto - marco[1]) // 2, 0)
+    return f"{ancho}x{alto}+{x}+{y}"
+
+
 @dataclass
 class Fuentes:
     marca: tkfont.Font

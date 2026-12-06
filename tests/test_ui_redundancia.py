@@ -7,8 +7,8 @@ import pytest
 from tele_ir_link import deteccion
 from tele_ir_link.tramas import POLINOMIO_CRC16, TipoTrama, armar_trama, leer_trama
 from tele_ir_link.ui import parametros as P
+from tele_ir_link.ui.casos import invertir
 from tele_ir_link.ui import redundancia as R
-from tele_ir_link.ui import seleccion as S
 from tele_ir_link.ui.escena import EscenaTrama
 
 
@@ -18,7 +18,7 @@ def _trama(metodo="crc", datos=b"abcdef"):
 
 def _danar(trama, *posiciones):
     for pos in posiciones:
-        trama = S.voltear_bit(trama, pos)
+        trama = invertir(trama, (pos,))
     return trama
 
 
@@ -216,42 +216,42 @@ def test_en_uso_crc_compara_con_el_check_que_llego():
 def _escena(datos=b"abcdefghijkl", posiciones=(), metodo="crc", seq=0):
     enviada = armar_trama(seq, TipoTrama.DATOS, datos, metodo)
     return EscenaTrama(seq, metodo, enviada, _danar(enviada, *posiciones),
-                       P.MEDIO_SIMULACION, 0.0, evento=(1, 1))
+                       P.MEDIO_SIMULACION, 0.0)
 
 
-def _abrir(app, escena):
-    app.seleccion.cargar([escena])
-    app.ruido.rep.cancelar()
-    app.seleccionar("Detección")
-    app.update()
-    return app.deteccion
+@pytest.fixture
+def abrir(app, poner_trama):
+    def _abrir(escena):
+        poner_trama(escena)
+        app.seleccionar("Detección")
+        app.update()
+        return app.deteccion
+
+    return _abrir
 
 
 def _textos(cv):
     return [cv.itemcget(i, "text") for i in cv.find_all() if cv.type(i) == "text"]
 
 
-def test_dos_clics_en_un_byte_muestran_el_punto_ciego(app):
-    pg = _abrir(app, _escena())
-    assert not pg.tablas.find_withtag("ciega") and "haz clic en 2 bits" in pg.v_ciego.get()
-    app.seleccion.voltear(_bit(5, 0))
+def test_dos_bits_en_un_byte_muestran_el_punto_ciego(abrir):
+    pg = abrir(_escena())
+    assert not pg.tablas.find_withtag("ciega") and "2 bits en un byte" in pg.v_ciego.get()
+    assert [v.detecta for v in pg.veredictos] == [None] * 3
+    pg = abrir(_escena(posiciones=(_bit(5, 0),)))
     assert not pg.tablas.find_withtag("ciega")
     assert pg.tablas.find_withtag("columna_mala") and pg.pie_tablas.find_withtag("marca_mala")
     assert [v.detecta for v in pg.veredictos] == [True, True, True]
-    app.seleccion.voltear(_bit(5, 1))
-    app.ruido.rep.cancelar()
+    pg = abrir(_escena(posiciones=(_bit(5, 0), _bit(5, 1))))
     assert pg.tablas.find_withtag("ciega")
     assert "no se nota" in " ".join(_textos(pg.tablas))
     assert "Por qué VRC no ve el byte 6" in pg.v_ciego.get()
     assert [v.detecta for v in pg.veredictos] == [False, True, True]
-    app.seleccion.restaurar()
-    app.ruido.rep.cancelar()
-    assert [v.detecta for v in pg.veredictos] == [None] * 3
 
 
-def test_la_paridad_impar_es_solo_de_esta_pestana(app):
-    pg = _abrir(app, _escena())
-    eventos = list(app.enlace.esc.eventos)
+def test_la_paridad_impar_es_solo_de_esta_pestana(app, abrir):
+    pg = abrir(_escena())
+    eventos = list(app.transmision.eventos)
     par = [pg.tablas.itemcget(r, "fill") for r in pg.tablas.find_withtag("paridad")]
     antes = _textos(pg.tablas)
     pg.v_paridad.set("impar")
@@ -260,54 +260,39 @@ def test_la_paridad_impar_es_solo_de_esta_pestana(app):
         pg.tablas.find_withtag("paridad"))
     assert pg.veredictos[0].nombre == "VRC impar"
     assert "solo se calcula en esta pestaña" in pg.v_nota_vrc.get()
-    assert app.enlace.esc.eventos == eventos and app.seleccion.original.metodo == "crc"
+    assert app.transmision.eventos == eventos
+    assert app.transmision.resultado.escenario.deteccion == "crc"
 
 
-def test_boton_ejemplo_de_clase(app):
-    pg = _abrir(app, _escena(posiciones=(_bit(6, 2),)))
-    assert pg.tira.marcados == (6,) and "Byte 7" in pg.v_origen.get()
-    pg.b_clase.invoke()
-    app.update()
-    assert pg.pasos.residuo == "001" and pg.pasos.enviada == "1010001"
-    textos = " ".join(_textos(pg.division))
-    assert "Residuo: 001" in textos and "Trama enviada: 1010001" in textos
-    assert "Residuo 000: llegó sin error" in textos
-    assert len(pg.division.find_withtag("resta")) == 6          # 3 en A y 3 en B
-    assert pg.tira.marcados == () and pg.b_trama.winfo_manager()
-    pg.b_trama.invoke()
-    assert pg.tira.marcados == (6,) and not pg.b_trama.winfo_manager()
-    assert pg.pasos.mensaje == f"{app.seleccion.original.enviada[6]:08b}"
-    pg.b_clase2.invoke()
-    app.update()
-    textos = " ".join(_textos(pg.division))
-    assert "Trama enviada: 1001110" in textos and "Residuo: 110" in textos
-    assert pg.polinomio == "1011" and "Ejemplo de clase 2" in pg.v_origen.get()
-    assert "cociente" in _textos(pg.division)
-
-
-def test_elegir_byte_y_polinomio(app):
-    pg = _abrir(app, _escena())
+def test_elegir_byte_y_polinomio(app, abrir):
+    pg = abrir(_escena())
     pg.combo_byte.current(5)
     pg._al_elegir_byte()
-    assert pg.tira.marcados == (6,)
+    app.update()
+    assert app.barra.marcados == (6,)
     pg.combo_poli.current(2)
     pg._al_elegir_polinomio()
     assert pg.pasos.polinomio == "10011" and len(pg.pasos.residuo) == 4
-    app.seleccion.voltear(_bit(6, 0))                # el byte elegido se conserva
-    app.ruido.rep.cancelar()
-    assert pg.tira.marcados == (6,) and pg.pasos.detecta
+    assert app.barra.marcados == (6,)                  # el byte elegido se conserva
     assert "0x11021" in pg.v_crc16.get()
+    assert not hasattr(pg, "b_clase")                  # sin botones de ejemplos de clase
 
 
-def test_una_trama_larga_desplaza_las_tablas_y_crece_la_pagina(app):
-    pg = _abrir(app, _escena())
+def test_el_byte_por_defecto_es_el_danado(app, abrir):
+    pg = abrir(_escena(posiciones=(_bit(6, 2),)))
+    assert app.barra.marcados == (6,) and "Byte 7" in pg.v_origen.get()
+    assert pg.pasos.mensaje == f"{app.transmision.foco().escena.enviada[6]:08b}"
+
+
+def test_una_trama_larga_desplaza_las_tablas_y_crece_la_pagina(abrir):
+    pg = abrir(_escena())
     assert not pg.vsb_tablas.winfo_manager()
     assert pg._alto > 900 and pg.vsb.winfo_manager()
-    pg = _abrir(app, _escena(bytes(100), posiciones=(_bit(80, 0),), seq=1))
+    pg = abrir(_escena(bytes(100), posiciones=(_bit(80, 0),), seq=1))
     assert pg.vsb_tablas.winfo_manager() and pg.tablas.yview()[0] > 0
 
 
-def test_sin_tramas(app):
-    app.seleccion.cargar([])
-    app.update()
-    assert not app.deteccion.tabla.find_all() and not app.deteccion.division.find_all()
+def test_sin_tramas(app, abrir, poner_trama):
+    pg = abrir(_escena())
+    poner_trama(None)
+    assert not pg.tabla.find_all() and not pg.division.find_all()

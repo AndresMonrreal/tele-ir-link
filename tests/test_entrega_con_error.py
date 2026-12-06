@@ -171,7 +171,6 @@ def _textos(cv):
 def _al_final(app, res):
     pag = app.enlace
     pag.mostrar(res)
-    pag.rep.cancelar()
     pag.cursor = pag.t_total
     pag._dibujar_fragmentos()
     return pag
@@ -207,15 +206,10 @@ def test_pestana_enlace_indicador_correcto_y_solo_al_final(app, canal_con_dano):
                    for t in _textos(pag.cvm))
 
 
-def test_pestana_enlace_estado_final_dice_con_errores(app, canal_con_dano):
+def test_el_estado_final_dice_con_errores(app, canal_con_dano):
     canal_con_dano["dano"] = _vrc_dos_bits_en_un_byte
-    estados = []
-    app.enlace.al_estado = estados.append
     recibido, stats, esc = _simular(arq.PARE_ESPERA, Sentido.DUPLEX, "vrc")
-    pag = app.enlace
-    pag.mostrar(Resultado(esc, stats, recibido, Sentido.DUPLEX))
-    pag.rep.cancelar()
-    pag.rep.progreso = 1.0
-    pag.rep.reproduciendo = False
-    pag._iconos()
-    assert estados[-1] == "Completo, con errores"
+    app.transmision.cargar(Resultado(esc, stats, recibido, Sentido.DUPLEX),
+                           app.columna.parametros())
+    app.transmision.ir_a(len(esc.eventos))
+    assert app.v_estado.get() == "Completo, con errores"

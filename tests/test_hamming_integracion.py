@@ -310,9 +310,7 @@ def test_cifras_texto_y_anotacion_de_corregidas(canal_con_dano):
     assert c.corregidas == 1 and c.danadas == 0
     assert "1 corregida" in E.texto_errores(c)
     assert E.etiqueta_anotacion(esc, ev, "Hamming") == "corregida"
-    # "Señal y errores" abre esa trama, aunque ninguna salió como dañada
-    i = E.indice_senal_inicial(esc)
-    assert esc.eventos[i] is ev
+    # la bitácora ofrece la señal de esa trama, aunque ninguna salió como dañada
     k = esc.eventos.index(ev) + 1
     assert E.evento_para_senal(esc, k) == esc.eventos.index(ev)
 

@@ -1,4 +1,7 @@
-"""La tira con todos los bits de una trama: campos, ráfagas y geometría. Sin Tkinter."""
+"""La tira con todos los bits de una trama, en una sola fila: campos, ráfagas y geometría.
+
+Sin Tkinter.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +10,12 @@ from tele_ir_link.tramas import TAM_ENCABEZADO
 RAFAGA_MIN = 3          # desde 3 bits seguidos se dibuja como un bloque; 1 o 2 son sueltos
 
 # geometría (px)
-BYTES_POR_FILA = 8
 ANCHO_BIT = 15
 HUECO = 18              # entre bytes
 ALTO_BIT = 22
-ALTO_FILA = 52
 X0 = 4
-Y_BITS = 18             # de la parte alta de la fila a la parte alta de las celdas
+Y_BITS = 18             # de arriba (donde van los nombres de los campos) a las celdas
+ALTO = 54
 ANCHO_BYTE = 8 * ANCHO_BIT
 
 
@@ -57,34 +59,28 @@ def describir(posiciones: list[int]) -> str:
     return " y ".join(partes)
 
 
-def n_filas(n_bytes: int) -> int:
-    return -(-n_bytes // BYTES_POR_FILA)
-
-
 def celda(posicion: int) -> tuple[int, int]:
     """(x, y) de la esquina superior izquierda de la celda de un bit."""
     byte, bit = divmod(posicion, 8)
-    fila, columna = divmod(byte, BYTES_POR_FILA)
-    return X0 + columna * (ANCHO_BYTE + HUECO) + bit * ANCHO_BIT, fila * ALTO_FILA + Y_BITS
+    return X0 + byte * (ANCHO_BYTE + HUECO) + bit * ANCHO_BIT, Y_BITS
 
 
-def bit_en(x: float, y: float, n_bytes: int) -> int | None:
-    """Posición del bit bajo un punto de la tira, o None."""
-    fila = int(y // ALTO_FILA)
-    columna, dx = divmod(x - X0, ANCHO_BYTE + HUECO)
-    if not (0 <= columna < BYTES_POR_FILA and dx < ANCHO_BYTE and x >= X0
-            and Y_BITS <= y - fila * ALTO_FILA < Y_BITS + ALTO_BIT):
-        return None
-    byte = fila * BYTES_POR_FILA + int(columna)
-    return byte * 8 + int(dx // ANCHO_BIT) if 0 <= byte < n_bytes else None
+def ancho_total(n_bytes: int) -> int:
+    return 2 * X0 + n_bytes * (ANCHO_BYTE + HUECO) - HUECO
 
 
-def tramos_por_fila(a: int, b: int) -> list[tuple[int, int]]:
-    """Parte el tramo de bits [a, b] en los pedazos que caen en cada fila."""
-    por_fila = 8 * BYTES_POR_FILA
-    res = []
-    while a <= b:
-        fin = min(b, (a // por_fila + 1) * por_fila - 1)
-        res.append((a, fin))
-        a = fin + 1
-    return res
+def desplazamiento(posiciones: list[int], visible: int, n_bytes: int) -> float:
+    """Fracción (para ``xview_moveto``) que deja a la vista los bits dañados.
+
+    Si caben todos, quedan centrados; si no, el primero queda a un cuarto de la izquierda.
+    El borde izquierdo cae al inicio de un byte, para no partirlo. Sin daño, va al principio.
+    """
+    total = ancho_total(n_bytes)
+    if not posiciones or total <= visible:
+        return 0.0
+    ini = celda(min(posiciones))[0]
+    fin = celda(max(posiciones))[0] + ANCHO_BIT
+    izquierda = (ini + fin) / 2 - visible / 2 if fin - ini <= visible / 2 else ini - visible / 4
+    paso = ANCHO_BYTE + HUECO
+    izquierda = max(izquierda, 0) // paso * paso
+    return min(izquierda, total - visible) / total

@@ -67,8 +67,7 @@ def test_el_enlace_simula_el_mensaje_recortado_y_lo_dice(app):
     col.texto.delete("1.0", "end")
     col.texto.insert("1.0", "y" * 5000)
     col._emitir()
-    pg.esperar_simulacion()
-    pg.rep.cancelar()
+    app.esperar_simulacion()
     assert len(pg.esc.mensaje) == P.MAX_MENSAJE_BYTES
     assert f"recortado a {P.MAX_MENSAJE_BYTES} bytes" in pg.v_aviso.get()
 
@@ -79,78 +78,54 @@ def test_un_mensaje_de_2_kb_con_fragmentos_de_1_byte_se_simula_y_se_dibuja():
     assert res.escenario.total == P.MAX_MENSAJE_BYTES and res.caido is None
 
 
-# --------------------------------------------------------------------- Señal y errores
+# --------------------------------------------------------------------- la trama que se abre
 
-@pytest.mark.parametrize("modo", MODOS)
-def test_senal_inicial_es_la_primera_danada(modo):
-    res = simular_parametros(_p(arq=modo))
-    esc = res.escenario
-    i = E.indice_senal_inicial(esc)
-    danadas = [k for k, e in enumerate(esc.eventos)
-               if e.tipo is TipoEvento.DATOS and e.estado is Estado.DANADA]
-    assert danadas and i == danadas[0]
-    assert esc.eventos[i].recibida is not None
+def _cargar(app, p):
+    app.transmision.cargar(simular_parametros(p), p)
+    app.transmision.repetir()
+    app.transmision.alternar()
+    app.update()
 
 
-def test_senal_inicial_sin_danadas_es_la_primera_trama():
-    res = simular_parametros(_p(config_ruido=ConfigRuido(), medio="fibra_multimodo"))
-    esc = res.escenario
-    assert not any(e.estado is Estado.DANADA for e in esc.eventos)
-    i = E.indice_senal_inicial(esc)
-    assert i == next(k for k, e in enumerate(esc.eventos) if e.tipo is TipoEvento.DATOS)
-
-
-def test_senal_inicial_sin_tramas_que_mostrar():
-    assert E.indice_senal_inicial(simular_parametros(_p(mensaje="")).escenario) is None
-    todo_perdido = simular_parametros(_p(config_ruido=ConfigRuido(prob_perdida=1.0)))
-    assert E.indice_senal_inicial(todo_perdido.escenario) is None
-
-
-def test_senal_y_errores_abre_la_primera_danada_del_enlace_y_no_la_demo(app):
-    esc = app.enlace.esc
-    i = E.indice_senal_inicial(esc)
-    assert i is not None
+def test_al_inicio_ruido_muestra_la_primera_trama_de_la_transmision(app):
+    eventos = app.transmision.eventos
+    i = next(k for k, e in enumerate(eventos) if e.enviada is not None)
+    app.seleccionar("Ruido")
+    app.update()
     escena = app.ruido.escena
-    assert escena is not None and escena.evento == (i + 1, len(esc.eventos))
-    assert escena.enviada == esc.eventos[i].enviada and escena.recibida == esc.eventos[i].recibida
-    assert escena.recibida != demo.escena_demo(app.columna.parametros()).recibida
-    assert app.ruido.v_evento.get() == f"Evento {i + 1} de {len(esc.eventos)}"
+    assert escena.evento == (i + 1, len(eventos))
+    assert escena.enviada == eventos[i].enviada and escena.recibida == eventos[i].recibida
+    assert app.barra.v_encabezado.get().startswith(f"Evento 0/{len(eventos)} · Trama 0")
 
 
-def test_senal_y_errores_sigue_los_cambios_del_enlace(app, cambiar):
+def test_ruido_sigue_los_cambios_de_la_columna(app, cambiar):
+    app.seleccionar("Ruido")
     cambiar(medio="infrarrojo", distancia_m=1.0)
-    app.enlace.esperar_simulacion()
-    esc = app.enlace.esc
-    assert app.ruido.escena.medio == "infrarrojo" == esc.medio
+    app.esperar_simulacion()
+    app.update()
+    assert app.ruido.escena.medio == "infrarrojo" == app.enlace.esc.medio
 
 
-def test_senal_y_errores_sin_tramas_muestra_un_aviso_y_no_falla(app):
-    app.enlace.mostrar(simular_parametros(_p(config_ruido=ConfigRuido(prob_perdida=1.0))))
-    app.enlace.rep.cancelar()
+def test_sin_tramas_hay_un_aviso_y_no_falla(app):
+    app.seleccionar("Ruido")
+    _cargar(app, _p(mensaje=""))
     pg = app.ruido
-    assert pg.escena is None and "Ninguna trama llegó" in pg.v_sub.get()
-    pg._alternar()
-    pg._mover(1)
+    assert pg.escena is None and pg.v_sin.get() == "No hay ninguna trama que mostrar"
     pg._elegir_byte(3)
-    pg._dibujar_progreso()
+    app.transmision.siguiente()
     assert pg.escena is None
-    # cuando vuelve a haber una, se muestra
-    app.enlace.mostrar(simular_parametros(_p()))
-    app.enlace.rep.cancelar()
-    assert pg.escena is not None and "Ninguna trama" not in pg.v_sub.get()
+    _cargar(app, _p())                      # cuando vuelve a haber una, se muestra
+    assert pg.escena is not None and pg.cuerpo.winfo_manager()
 
 
-def test_abrir_desde_la_bitacora_gana_al_valor_por_defecto(app):
-    pg = app.enlace
-    esc = pg.esc
-    otra = next(k for k, e in enumerate(esc.eventos)
-                if e.tipo is TipoEvento.DATOS and e.recibida is not None
-                and k != E.indice_senal_inicial(esc))
-    app.abrir_senal(E.escena_de_evento(esc, otra))
-    app.ruido.rep.cancelar()
-    assert app.pestana == "Ruido" and app.seleccion.original.evento[0] == otra + 1
-    app._al_resultado_enlace(pg.res)            # la misma simulación no pisa lo abierto
-    assert app.seleccion.original.evento[0] == otra + 1
+def test_abrir_desde_la_bitacora_va_a_ese_evento(app):
+    eventos = app.transmision.eventos
+    otra = [k for k, e in enumerate(eventos)
+            if e.tipo is TipoEvento.DATOS and e.recibida is not None][-1]
+    app.abrir_senal(otra)
+    app.update()
+    assert app.pestana == "Ruido" and app.transmision.k == otra + 1
+    assert app.ruido.escena.evento[0] == otra + 1 and not app.transmision.reproduciendo
 
 
 # --------------------------------------------------------------------- rótulos encimados
@@ -171,7 +146,6 @@ def test_en_infrarrojo_los_rotulos_de_ack_y_nak_no_se_encimas(app, avance):
            arq="rechazo_selectivo")
     pg = app.enlace
     pg.mostrar(simular_parametros(p))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = pg.t_total * avance, -1
     pg._dibujar_todo()
     app.update()
@@ -187,7 +161,6 @@ def test_utp_no_oculta_nada_si_cabe(app):
     pg = app.enlace
     pg.mostrar(simular_parametros(_p(config_ruido=ConfigRuido(), medio="fibra_multimodo",
                                      mensaje="hola")))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = pg.t_total, -1
     pg._dibujar_todo()
     assert len(_cajas(pg.cvd, "ACK")) == sum(1 for e in pg.esc.eventos
@@ -201,14 +174,12 @@ def test_infrarrojo_avisa_que_hay_etiquetas_ocultas_y_utp_no(app):
     pg = app.enlace
     pg.mostrar(simular_parametros(_p(medio="infrarrojo", distancia_m=1.0,
                                      sentido=Sentido.SEMIDUPLEX, arq="rechazo_selectivo")))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = pg.t_total * 0.4, -1
     pg._dibujar_todo()
     assert pg._rotulos_ocultos > 0
     assert any(AVISO_OCULTAS in t for t in _textos(pg.cvd))
     pg.mostrar(simular_parametros(_p(config_ruido=ConfigRuido(), medio="fibra_multimodo",
                                      mensaje="hola")))
-    pg.rep.cancelar()
     pg.cursor, pg._idx_cache = pg.t_total, -1
     pg._dibujar_todo()
     assert pg._rotulos_ocultos == 0
@@ -238,7 +209,6 @@ def test_ningun_texto_del_diagrama_ni_del_mensaje_se_toca(app, modo):
     p = _p_enlace_al_limite(arq=modo)
     pg = app.enlace
     pg.mostrar(simular_parametros(p))
-    pg.rep.cancelar()
     assert any(e.estado is Estado.DANADA for e in pg.esc.eventos)
     tiempos = sorted({e.t for e in pg.esc.eventos}) + [pg.t_total]
     tiempos = tiempos[::max(1, len(tiempos) // 14)] + [pg.t_total]     # unas 15 posiciones
@@ -268,7 +238,7 @@ def test_comparar_el_titulo_del_diagrama_no_queda_tapado(app):
     for modo in MODOS:
         cv = pg.cvs[modo]
         titulo = next(i for i in cv.find_all() if cv.type(i) == "text"
-                      and cv.itemcget(i, "text") == P.NOMBRES_ARQ[modo])
+                      and cv.itemcget(i, "text").startswith(P.NOMBRES_ARQ[modo]))
         tapas = [i for i in cv.find_all() if cv.type(i) == "rectangle"
                  and cv.itemcget(i, "fill") == theme.PAPEL]
         assert tapas and titulo
@@ -500,7 +470,6 @@ def _abrir(app):
     app.update()
     pg = app.comparar
     pg.esperar_simulacion()
-    pg.rep.cancelar()
     app.update()
     return pg
 
@@ -545,13 +514,14 @@ def test_comparar_el_mas_rapido_termina_antes_en_la_animacion_y_en_el_promedio(a
 
 def test_comparar_en_simplex_solo_muestra_el_aviso(app, cambiar):
     cambiar(sentido=Sentido.SIMPLEX)
+    app.esperar_simulacion()
     pg = _abrir(app)
     assert pg.f_nada.winfo_ismapped() and not pg.c.winfo_ismapped()
     assert "canal de regreso" in pg.v_nada.get()
     assert pg._pendientes == 0 and not pg.resumen
     cambiar(sentido=Sentido.SEMIDUPLEX)
+    app.esperar_simulacion()
     pg.esperar_simulacion()
-    pg.rep.cancelar()
     app.update()
     assert pg.c.winfo_ismapped() and not pg.f_nada.winfo_ismapped() and pg.resumen
 
@@ -559,6 +529,7 @@ def test_comparar_en_simplex_solo_muestra_el_aviso(app, cambiar):
 def test_comparar_con_mensaje_vacio_avisa(app):
     app.columna.texto.delete("1.0", "end")
     app.columna._emitir()
+    app.esperar_simulacion()
     pg = _abrir(app)
     assert pg.f_nada.winfo_ismapped() and "No hay mensaje" in pg.v_nada.get()
 
@@ -569,11 +540,11 @@ def test_comparar_no_calcula_mientras_no_se_ve(app, cambiar):
     app.seleccionar("Enlace")
     app.update()
     cambiar(sentido=Sentido.SEMIDUPLEX)
+    app.esperar_simulacion()
     assert pg._sucio and pg._gen == gen and not pg._hilos     # nada en el hilo todavía
     app.seleccionar("Comparar ARQ")
     app.update()
     pg.esperar_simulacion()
-    pg.rep.cancelar()
     assert pg._gen > gen and pg.resumen and not pg._sucio
     assert pg.corridas["retroceda_n"].sentido is Sentido.SEMIDUPLEX
 
@@ -598,7 +569,6 @@ def test_comparar_corre_en_un_hilo_y_las_tarjetas_esperan_el_promedio(app, monke
     app.update()                                          # la ventana sigue respondiendo
     soltar.set()
     pg.esperar_simulacion()
-    pg.rep.cancelar()
     assert pg.resumen and pg.v_aviso.get() == "" and "Promedio de 20" in pg.v_conclusion.get()
 
 
@@ -627,7 +597,6 @@ def test_comparar_cancela_el_promedio_viejo_si_cambian_los_parametros(app, monke
     soltar.set()
     primero.join(5)
     pg.esperar_simulacion()
-    pg.rep.cancelar()
     assert pg.resumen and not pg._cola.qsize()
 
 
@@ -642,25 +611,28 @@ def test_comparar_un_error_se_avisa_sin_romper(app, monkeypatch):
 
 def test_reiniciar_reinicia_los_tres_diagramas(app):
     pg = _abrir(app)
-    pg.cursor = pg.t_total
-    pg._dibujar_todo()
+    app.transmision.ir_a(len(app.transmision.eventos))
+    assert pg.cursor > 0
     app.reiniciar()
-    pg.rep.cancelar()
-    assert pg.rep.progreso == 0.0 and pg.cursor == 0.0
+    app.esperar_simulacion()
+    app.transmision.repetir()
+    app.transmision.alternar()
+    pg.esperar_simulacion()
+    assert pg.cursor == 0.0 and pg.v_tiempo.get().startswith("Tiempo 0")
+    assert pg.corridas["retroceda_n"] is app.transmision.resultado      # el mismo del Enlace
 
 
-def test_comparar_camara_lenta_como_en_el_enlace(app):
+def test_con_comparar_a_la_vista_el_reloj_llega_hasta_el_modo_mas_lento(app):
+    tr = app.transmision
     pg = _abrir(app)
-    assert list(pg._factores) == ["× 100 000", "× 500 000", "× 1 000 000", "× 5 000 000"]
-    assert pg.v_factor.get() == "× 500 000"
-    pg.v_factor.set("× 100 000")
-    pg._al_cambiar_factor()
-    assert pg.rep.duracion == E.duracion_reproduccion(pg.escala, pg.t_total, 0.1)
-    assert 0.5 <= pg.rep.duracion <= E.MAX_REPRODUCCION_S
+    assert pg.t_total > tr.total and tr.fin == pg.t_total
+    app.seleccionar("Enlace")
+    assert tr.fin == tr.total
 
 
 def test_comparar_con_otros_medios_y_los_colores_de_la_leyenda(app, cambiar):
     cambiar(medio="infrarrojo", distancia_m=1.0)
+    app.esperar_simulacion()
     pg = _abrir(app)
     assert pg.escala.sufijo == "ms"
     pg.cursor = pg.t_total * 0.5
@@ -668,3 +640,27 @@ def test_comparar_con_otros_medios_y_los_colores_de_la_leyenda(app, cambiar):
     assert theme.DATOS in {pg.cvs["retroceda_n"].itemcget(i, "fill")
                            for i in pg.cvs["retroceda_n"].find_all()
                            if pg.cvs["retroceda_n"].type(i) == "polygon"}
+
+
+# ------------------------------------------------------------------ la ventana y el cursor
+
+@pytest.mark.parametrize("area", ((0, 0, 1920, 1020), (0, 0, 1920, 1040), (0, 40, 1366, 728)))
+def test_la_ventana_con_su_marco_no_queda_bajo_la_barra_de_tareas(area):
+    marco = (18, 47)
+    tam, x, y = theme.geometria_ventana(area, marco).split("+")
+    ancho, alto = map(int, tam.split("x"))
+    assert int(x) >= area[0] and int(y) >= area[1]
+    assert int(y) + alto + marco[1] <= area[1] + area[3]
+    if area[3] >= theme.ALTO_VENTANA + marco[1]:
+        assert (ancho, alto) == (theme.ANCHO_VENTANA, theme.ALTO_VENTANA)
+
+
+def test_los_rotulos_del_diagrama_quedan_encima_del_cursor(app):
+    app.transmision.ir_a(len(app.transmision.eventos))     # el cursor cae sobre el último ACK
+    app.update()
+    cv = app.enlace.cvd
+    orden = cv.find_all()
+    cursor = orden.index(cv.find_withtag("cursor")[0])
+    rotulos = [i for i in cv.find_withtag("rotulo") if cv.type(i) == "text"]
+    assert any(cv.itemcget(i, "text").startswith("ACK") for i in rotulos)
+    assert all(orden.index(i) > cursor for i in rotulos)

@@ -8,7 +8,7 @@ from tele_ir_link import hamming
 from tele_ir_link.tramas import TipoTrama, armar_trama
 from tele_ir_link.ui import hamming_pasos as H
 from tele_ir_link.ui import parametros as P
-from tele_ir_link.ui import seleccion as S
+from tele_ir_link.ui.casos import invertir
 from tele_ir_link.ui.escena import EscenaTrama
 
 
@@ -18,7 +18,7 @@ def _trama(metodo="crc", datos=b"abcdefghijkl"):
 
 def _danar(trama, *posiciones):
     for pos in posiciones:
-        trama = S.voltear_bit(trama, pos)
+        trama = invertir(trama, (pos,))
     return trama
 
 
@@ -111,14 +111,17 @@ def test_con_hamming_en_uso_las_k_llegan_en_el_check():
 
 # ------------------------------------------------------------------ en la ventana
 
-def _abrir(app, posiciones=(), metodo="crc"):
-    enviada = _trama(metodo)
-    app.seleccion.cargar([EscenaTrama(0, metodo, enviada, _danar(enviada, *posiciones),
-                                      P.MEDIO_SIMULACION, 0.0, evento=(1, 1))])
-    app.ruido.rep.cancelar()
-    app.seleccionar("Hamming")
-    app.update()
-    return app.hamming
+@pytest.fixture
+def abrir(app, poner_trama):
+    def _abrir(posiciones=(), metodo="crc"):
+        enviada = _trama(metodo)
+        poner_trama(EscenaTrama(0, metodo, enviada, _danar(enviada, *posiciones),
+                                P.MEDIO_SIMULACION, 0.0))
+        app.seleccionar("Hamming")
+        app.update()
+        return app.hamming
+
+    return _abrir
 
 
 def _textos(cv, etiqueta=None):
@@ -126,66 +129,46 @@ def _textos(cv, etiqueta=None):
     return [cv.itemcget(i, "text") for i in items if cv.type(i) == "text"]
 
 
-def test_la_pestana_muestra_el_bloque_danado_y_sigue_la_copia(app):
-    pg = _abrir(app)
-    assert pg.tira.marcados == (4,) and _textos(pg.calculo, "veredicto") == ["Llegó sin error."]
-    app.seleccion.voltear(8 * 6 + 2)                      # un bit del dato 3 (b2 del nibble alto)
-    app.ruido.rep.cancelar()
-    assert pg.tira.marcados == (6,) and pg.pasos.posicion == 5
+def test_la_pestana_muestra_el_bloque_danado_de_la_trama_en_foco(app, abrir):
+    pg = abrir()
+    assert app.barra.marcados == (4,) and _textos(pg.calculo, "veredicto") == ["Llegó sin error."]
+    pg = abrir((8 * 6 + 2,))                              # un bit del dato 3 (b2 del nibble alto)
+    assert app.barra.marcados == (6,) and pg.pasos.posicion == 5
     assert "101 en binario = 5" in _textos(pg.calculo, "lectura")[0]
     assert "lo corrige" in _textos(pg.calculo, "veredicto")[0]
     assert pg.v_ham_titulo.get().endswith("1 bit.")
-    app.seleccion.voltear(8 * 6 + 3)                      # segundo bit del mismo nibble
-    app.ruido.rep.cancelar()
+    pg = abrir((8 * 6 + 2, 8 * 6 + 3))                    # dos bits del mismo nibble
     assert pg.pasos.estado == "corrige mal" and "mal" in _textos(pg.calculo, "veredicto")[0]
     assert "se corrige mal" in pg.v_ham.get()
 
 
-def test_elegir_bloque(app):
-    pg = _abrir(app)
+def test_el_texto_de_los_bytes_cambiados_va_en_plural_si_son_varios(abrir):
+    assert "Cambió el byte 7." in abrir((8 * 6,)).v_ham.get()
+    assert "Cambiaron los bytes 7 y 8." in abrir((8 * 6, 8 * 7)).v_ham.get()
+
+
+def test_elegir_bloque(app, abrir):
+    pg = abrir()
     pg.combo.current(11)
     pg._al_elegir()
-    assert pg.tira.marcados == (6,) and "Bloque 12 de 30" in pg.v_origen.get()
-    app.seleccion.voltear(0)                              # el bloque elegido se conserva
-    app.ruido.rep.cancelar()
-    assert "Bloque 12 de 30" in pg.v_origen.get()
-
-
-def test_boton_ejemplo_de_clase(app):
-    pg = _abrir(app)
-    pg.b_clase.invoke()
     app.update()
-    assert pg.pasos == H.ejemplo_de_clase() and pg.b_trama.winfo_manager()
-    assert len(_textos(pg.calculo, "suma_a")) == len(_textos(pg.calculo, "suma_b")) == 3
-    assert _textos(pg.calculo, "xor") == ["1", "0", "1"]
-    assert pg.calculo.find_withtag("pos5")
-    pg.voltear_en_ejemplo(5)                              # reparado
-    assert pg.pasos.estado == "sin error"
-    pg.voltear_en_ejemplo(7)
-    pg.voltear_en_ejemplo(1)
-    assert pg.pasos.estado == "corrige mal"
-    assert app.seleccion.original is not None and not app.seleccion.modificada
-    pg.b_trama.invoke()
-    assert pg.clase is None and pg.tira.marcados == (4,)
-    assert not pg.calculo.find_withtag("clicable")
+    assert app.barra.marcados == (6,) and "Bloque 12 de 30" in pg.v_origen.get()
 
 
-def test_casos_y_texto_de_la_distancia_minima(app):
-    pg = _abrir(app)
+def test_casos_y_texto_de_la_distancia_minima(abrir):
+    pg = abrir()
     assert _textos(pg.casos, "resultado") == ["Corrige bien", "Corrige mal", "No lo nota"]
     assert "7 a 3, 7 a 4, 1 a 7" in pg.v_minima.get()
     assert "no las dos cosas a la vez" in pg.v_conclusion.get()
     todo = " ".join([pg.v_conclusion.get(), pg.v_minima.get()] + _textos(pg.calculo))
     assert "corrige 1 bit por bloque y detecta 2" not in todo
+    assert not hasattr(pg, "b_clase") and not pg.calculo.find_withtag("clicable")
 
 
-def test_check_con_relleno_danado_no_rompe_la_pestana(app):
+def test_check_con_relleno_danado_no_rompe_la_pestana(app, abrir, poner_trama):
     enviada = _trama("hamming")
-    pg = _abrir(app, posiciones=(8 * len(enviada) - 1,), metodo="hamming")
+    pg = abrir(posiciones=(8 * len(enviada) - 1,), metodo="hamming")
     assert pg.pasos is None and "no se puede analizar" in pg.v_origen.get()
-    assert _textos(pg.casos, "resultado")                 # la explicación sigue
-    pg.b_clase.invoke()
-    assert pg.pasos is not None
-    app.seleccion.cargar([])
-    app.update()
+    assert not pg.casos.find_all() and not pg.palabras.find_all()   # no hay palabra que usar
+    poner_trama(None)
     assert not pg.calculo.find_all() and not pg.casos.find_all()
